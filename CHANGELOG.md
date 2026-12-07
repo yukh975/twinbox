@@ -1,0 +1,96 @@
+# Twinbox release notes
+
+## 26.12.7.99 — Fixed SMB form on phones
+
+- Domain and username now have separate, full-width fields. The username label stays on one line, and buttons wrap when space is limited.
+
+## 26.12.7.98 — Encrypted settings backup and restore
+
+- Save an encrypted backup to the cloud or a local file from Settings.
+- Enter the 16-digit code on another device and review the backup before replacing IPTV, SMB credentials, favorites, preferences and playback history.
+- Cloud backups expire after 90 days and can be deleted by code. Each IP can attempt up to five uploads per rolling hour.
+
+## 26.12.6.95 — Faster TV guide, SMB playback and remote controls
+
+- Open the cached guide at startup and refresh it in the background without storing the full XMLTV feed.
+- Wait for Wi-Fi, adjust IPTV buffering, import a playlist URL from a file and see favorite channels first in the guide.
+- Browse cached SMB video details, mark files and folders as watched, resume playback or start over, and switch episodes from the player.
+- Press the arrows repeatedly for larger skips and preview the destination on the timeline.
+- Use smaller buttons and jump to the primary action from the last field in a form.
+
+## 26.11.6.80 — saved guide stays on screen while a new one downloads
+
+- The guide already stored on the TV is shown at once. A fresh provider file still downloads at launch and replaces it when ready. That file is large, so the download takes minutes.
+
+## 26.11.6.79 — refresh status stays in its section
+
+- “Updating playlists” at launch is shown on IPTV. The TV guide only shows the programme status: updating the guide, or that it is not loaded yet.
+- IPTV has no button to add a playlist. Playlists are added in Settings. Refresh downloads playlists and the guide again.
+- SMB/CIFS has no button to add a server. Servers are added in Settings.
+
+## 26.11.6.78 — IPTV opens on favorites
+
+- Opening IPTV from the main menu shows Favorites, not the group that was open last time.
+
+## 26.11.5.77 — TV guide grid
+
+- The TV guide is a grid: channels on the left, time across the top, each programme sized by its slot. A channel row stays one line tall. The selected programme is a single line at the bottom. OK plays the channel.
+- The app opens on the main menu.
+- The television section is named IPTV.
+
+## 26.11.5.76 — update goes through the system installer
+
+- An update is installed by the system installer again. The Downloads screen on this TV is a stub and reported that no app supports the action.
+- A newer build is checked whenever the app comes back on screen, not only after a full quit.
+
+## 26.11.5.75 — guide link comes from the playlist
+
+- The guide URL is read from a playlist that is already added and stored in the guide setting. The playlist does not need to be added again.
+- Several comma-separated addresses in the playlist header are no longer cut at the first comma.
+- While the playlist is refreshing, the screen says the update is in progress instead of saying there are no channels. Channels already saved stay on screen.
+
+## 26.11.5.74 — playlists and the guide refresh; APK install without the harmful-app warning
+
+- Launch downloads playlists and the TV guide again.
+- Settings → Refresh playlists and guide shows progress, then the time or the error.
+- TV guide columns are labeled by time: “now”, then the start time of the next programme. Left and right move along that channel’s evening.
+- The APK no longer requests permission to install other apps. Play Protect used that permission to call the file harmful when it was installed from disk.
+- The in-app updater saves the file to Downloads. Installation then goes through the normal file install.
+
+## 26.11.5.72 — TV guide, launch into favorites
+
+- Launch opens favorite channels, not the last section.
+- New “TV guide” tile: per channel, what’s on now and what’s next, with start and end times. OK plays the selected channel. The channel list in Television stays as it was.
+- The playlist URL field stays on screen while the keyboard is open.
+- The home tile “Шара” is now “SMB/CIFS”. The caption separates servers from favorite folders: “1 server · 3 favorite folders”.
+- A long OK press is shown as OK plus a small hold mark, not the word “long”.
+
+## 26.10.30.71 — phone player, Kodi-style
+
+- OSD: title/EPG and back on top; only the controls you need at the bottom.
+- Live TV: CH±, channel list, swipe left/right, long-press for the list.
+- Files: scrubber, play/pause, ±10/30 s, stop.
+- Tap toggles OSD, double-tap exits. TV remote UI unchanged.
+
+## 26.10.30.70 — phone clipboard paste, quieter Play Protect
+
+- “Paste from clipboard” uses the system clipboard (Compose often returned empty on phones) and fills the URL field.
+- Dropped silent-update and “draw over other apps” permissions so sideload installs are less likely to be flagged as malware.
+
+## 26.10.29.69 — player touch gestures on phone
+
+- Single tap shows OSD/menu (same as OK on the remote).
+- Double tap exits playback.
+
+## 26.10.29.68 — phone: readable TV categories
+
+- On phone, channel groups are full-width chips above the list.
+- Compact headers and rows; long-press favorites a channel.
+- SMB/network screens use safe insets so controls stay on-screen.
+
+## 26.10.29.67 — phone and tablet, update prompt on launch
+
+- The home screen fits a phone and a foldable: tiles share the width and wrap, so Settings stays visible.
+- On a phone the orientation is free, padding is tighter, and remote hints are hidden. TV stays landscape.
+- When GitHub has a newer build, launch opens the update screen.
+
