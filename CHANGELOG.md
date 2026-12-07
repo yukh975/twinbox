@@ -1,5 +1,9 @@
 # Twinbox release notes
 
+## 26.12.7.100 — Links to our projects
+
+- Settings now links to TermiPort and Currency Converter below About. If the device has no browser, scan the QR code with a phone.
+
 ## 26.12.7.99 — Fixed SMB form on phones
 
 - Domain and username now have separate, full-width fields. The username label stays on one line, and buttons wrap when space is limited.
