@@ -1,5 +1,7 @@
 # Twinbox
 
+[Website](https://twinbox.yukh.net/) · [Documentation](https://twinbox.yukh.net/docs/)
+
 IPTV + SMB media player for Android TV (like Kodi, without the extras).
 
 **This repository holds only releases.** The source code lives in a private
