@@ -26,3 +26,8 @@ The app checks this repo's releases for updates (Settings → Updates).
 APKs are signed with the Twinbox production key (certificate SHA-256
 `9a9f3b6f769694907728114d87a4c5901cbb0e185d457976e2396ee22119ded5`). The app
 verifies the package and signature before installing an update.
+
+## Other projects
+
+- [Currency Converter](https://f-droid.org/packages/net.yukh.currency/)
+- [TermiPort](https://termiport.com/)
