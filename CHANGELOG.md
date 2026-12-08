@@ -1,5 +1,9 @@
 # Twinbox release notes
 
+## 26.12.8.103 — Cleaner home screen
+
+- Removed the Last watched line from the home screen. Recently watched channels are still available in IPTV → Recent.
+
 ## 26.12.8.102 — SMB buffer selection and text wrapping on phones
 
 - Choose the SMB file buffer from a list, just as for IPTV. The two buffer settings are saved separately.
