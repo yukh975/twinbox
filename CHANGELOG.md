@@ -1,5 +1,10 @@
 # Twinbox release notes
 
+## 26.12.8.102 — SMB buffer selection and text wrapping on phones
+
+- Choose the SMB file buffer from a list, just as for IPTV. The two buffer settings are saved separately.
+- Long settings headings, labels and titles wrap on narrow phones. The TV guide shows the full title of the selected programme below the grid.
+
 ## 26.12.8.101 — Interface languages, About and project links
 
 - Twinbox is available in English, Russian and Simplified Chinese. Choose a language in Settings or follow the device language, with English for other locales.
