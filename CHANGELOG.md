@@ -1,5 +1,11 @@
 # Twinbox release notes
 
+## 26.12.8.101 — Interface languages, About and project links
+
+- Twinbox is available in English, Russian and Simplified Chinese. Choose a language in Settings or follow the device language, with English for other locales.
+- Open About from the home screen to see the installed version, check for updates, and manage automatic update checks.
+- Our projects links to TermiPort, Currency Converter, 3X-UI Manager, the 3X-UI manual and netadm.pro. On devices without a browser, scan the QR code with a phone.
+
 ## 26.12.7.100 — Links to our projects
 
 - Settings now links to TermiPort and Currency Converter below About. If the device has no browser, scan the QR code with a phone.
