@@ -1,0 +1,1 @@
+Lightweight IPTV and SMB media player for Android TV and phones

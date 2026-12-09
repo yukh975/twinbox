@@ -1,3 +1,15 @@
-*.apk
+.gradle/
+build/
+*/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
 *.jks
 *.keystore
+out/
+.kotlin/
+
+# собираемые APK кладём в docs/apk явно (не через общий *.apk)
+!docs/apk/*.apk

@@ -1,0 +1,28 @@
+Categories:
+  - Online Media Player
+License: Apache-2.0
+WebSite: https://twinbox.yukh.net/
+SourceCode: https://github.com/yukh975/twinbox
+IssueTracker: https://github.com/yukh975/twinbox/issues
+Changelog: https://twinbox.yukh.net/changelog/
+AutoName: Twinbox
+
+RepoType: git
+Repo: https://github.com/yukh975/twinbox.git
+
+Builds:
+  - versionName: 26.12.9.108
+    versionCode: 351096332
+    commit: v26.12.9.108-fdroid
+    subdir: app
+    gradle:
+      - yes
+    gradleprops:
+      - fdroidBuild=true
+      - appBuildDate=26.12.9
+      - appBuildNumber=108
+
+AutoUpdateMode: None
+UpdateCheckMode: None
+CurrentVersion: 26.12.9.108
+CurrentVersionCode: 351096332

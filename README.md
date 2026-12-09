@@ -4,8 +4,9 @@
 
 A lightweight IPTV, SMB and DLNA media player for Android TV and Android phones.
 
-**This repository holds only releases.** The source code lives in a private
-GitLab repository. Releases are published here for in-app updates on the TV.
+The Android app and cloud backup server are open source under [Apache 2.0](LICENSE).
+This public source snapshot is based on Twinbox 26.12.9.108. Signed releases
+for the built-in updater are distributed through GitHub Releases.
 
 - IPTV: add a playlist URL (M3U / Xtream / provider `get.php` links), groups,
   channel numbers, logos, XMLTV EPG.
@@ -22,6 +23,12 @@ Download the latest APK from
 Android TV (`adb install -r` or a file manager from USB).
 
 To check for updates, open **About → Updates → Check for updates** in Twinbox.
+
+## Build from source
+
+Use OpenJDK 17 and Android SDK 35. Run `./gradlew :app:assembleDebug` to
+build an APK for local testing. See [F-Droid build instructions](docs/fdroid/build.md)
+for the build without the built-in updater.
 
 ## Verification
 

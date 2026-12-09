@@ -1,0 +1,8 @@
+Twinbox plays live IPTV and videos from your network on Android TV and Android phones. Use a TV remote to browse and control playback, or tap the controls on your phone.
+
+• Add your own M3U playlist, browse the programme guide and save favourite channels.
+• Open videos on SMB shares. Resume where you left off and move between episodes in the same folder.
+• Discover DLNA servers and play media from HTTP, HTTPS or RTSP links.
+• Export encrypted settings and viewing history to a file, or use an optional cloud backup with a restore code.
+
+Add your own playlists or media sources. No channels or media are included.

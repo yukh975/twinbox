@@ -1,0 +1,889 @@
+package net.yukh.twinbox.ui.player
+
+import net.yukh.twinbox.R
+import net.yukh.twinbox.appText
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import net.yukh.twinbox.data.iptvBufferSeconds
+import net.yukh.twinbox.data.AppRepo
+import net.yukh.twinbox.data.Share
+import net.yukh.twinbox.data.resumeKey
+import net.yukh.twinbox.iptv.TvChannel
+import net.yukh.twinbox.iptv.hhmm
+import net.yukh.twinbox.net.NetworkMedia
+import net.yukh.twinbox.net.SmbProxy
+import net.yukh.twinbox.smb.SmbClient
+import net.yukh.twinbox.ui.common.PillButton
+import net.yukh.twinbox.ui.common.isTvDevice
+import net.yukh.twinbox.ui.common.tvSafeAreaPadding
+import net.yukh.twinbox.ui.common.requestWhenReady
+import net.yukh.twinbox.ui.iptv.ALL_CHANNELS
+import net.yukh.twinbox.ui.iptv.channelsInGroup
+import net.yukh.twinbox.ui.iptv.isAdult
+import net.yukh.twinbox.ui.settings.VideoViewModeScreen
+import net.yukh.twinbox.ui.theme.Accent
+import net.yukh.twinbox.ui.theme.TextMain
+
+private const val OSD_TIMEOUT = 6_000L
+private const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Twinbox/1.0"
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PlayerScreen(
+    repo: AppRepo,
+    proxy: SmbProxy,
+    channelId: String?,
+    shareId: String?,
+    smbPath: String?,
+    onExit: () -> Unit,
+    onSwitchChannel: (TvChannel) -> Unit,
+    onNext: (String) -> Unit,
+    networkMedia: NetworkMedia? = null,
+) {
+    val channels by repo.channels.collectAsStateWithLifecycle()
+    val epg by repo.epg.collectAsStateWithLifecycle()
+    val state by repo.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val channel: TvChannel? = remember(channelId, channels) { channels.firstOrNull { it.id == channelId } }
+    val share: Share? = remember(shareId, state.shares) { state.shares.firstOrNull { it.id == shareId } }
+    val isTv = channel != null
+    val phone = !isTvDevice()
+    val rtsp = networkMedia?.url?.startsWith("rtsp:", ignoreCase = true) == true
+    val stopInBackground = rtsp || (!phone && (channelId != null || networkMedia != null))
+    LaunchedEffect(channel?.id) {
+        channel?.takeIf { !it.isAdult() }?.let { repo.addRecentChannel(it.name) }
+    }
+
+    var osd by remember { mutableStateOf(true) }
+    var listOpen by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var attempt by remember { mutableIntStateOf(0) }
+    var started by remember { mutableStateOf(false) }
+    var reconnects by remember { mutableIntStateOf(0) }
+    var unavailable by remember { mutableStateOf(false) }
+    val skipChain = remember(channelId) { if (channelId != null && channelId == repo.skipTarget) repo.skipChain else 0 }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(C.TIME_UNSET) }
+    var playing by remember { mutableStateOf(true) }
+    var tracks by remember { mutableStateOf<List<TrackChoice>>(emptyList()) }
+    var quality by remember { mutableStateOf("") }
+    var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
+    var currentAudio by remember { mutableIntStateOf(0) }
+    var currentSubs by remember { mutableIntStateOf(0) }
+
+    val resumeAt = remember(shareId, smbPath) { repo.resumePosition(shareId, smbPath) }
+    var startChoice by remember(shareId, smbPath) { mutableStateOf(shareId != null && resumeAt > 0) }
+
+    var neighbors by remember(share, smbPath) { mutableStateOf<Pair<String?, String?>>(null to null) }
+    LaunchedEffect(share, smbPath) {
+        if (share == null || smbPath == null) return@LaunchedEffect
+        val dir = smbPath.substringBeforeLast('/', "")
+        val items = SmbClient.cached(share, dir) ?: runCatching { SmbClient.list(share, dir) }.getOrNull()
+            ?: return@LaunchedEffect
+        val current = items.firstOrNull { it.path == smbPath } ?: return@LaunchedEffect
+        val files = items.filter { it.isPlayable && it.isVideo == current.isVideo }
+        val index = files.indexOf(current)
+        if (index >= 0) neighbors = files.getOrNull(index - 1)?.path to files.getOrNull(index + 1)?.path
+    }
+
+    val bufferSec = remember {
+        val settings = repo.state.value
+        when {
+            networkMedia != null -> 2
+            channelId != null -> settings.iptvBufferSeconds()
+            else -> settings.bufferSec
+        }
+    }
+    val buffer = bufferSec * 1000
+    val exo = remember {
+        // Оценка скорости по умолчанию занижена: эфир стартовал в SD и выше не поднимался.
+        // Начинаем с лучшего качества и снижаем, только если сеть не тянет.
+        // Размер экрана поток не ограничивает: ТВ с 4K-панелью сообщает Android режим 1920×1080.
+        val selector = DefaultTrackSelector(
+            context,
+            AdaptiveTrackSelection.Factory(
+                2_000,
+                AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
+                AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
+                AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION,
+            ),
+        ).apply { setParameters(buildUponParameters().clearViewportSizeConstraints()) }
+        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+            .setTrackSelector(selector)
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(context).setInitialBitrateEstimate(100_000_000L).build())
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        if (networkMedia != null) 5_000 else DefaultLoadControl.DEFAULT_MIN_BUFFER_MS.coerceAtLeast(buffer),
+                        if (networkMedia != null) 12_000 else DefaultLoadControl.DEFAULT_MAX_BUFFER_MS.coerceAtLeast(buffer * 2),
+                        if (rtsp) 500 else buffer,
+                        if (rtsp) 1_000 else buffer,
+                    )
+                    .apply { if (networkMedia != null) setTargetBufferBytes(8 * 1024 * 1024) }
+                    .build(),
+            )
+            .build().apply {
+                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                playWhenReady = !startChoice
+            }
+    }
+
+    fun savePosition() {
+        if (isTv || startChoice || share == null || smbPath == null) return
+        if (exo.playbackState == Player.STATE_ENDED) repo.markWatched(shareId, smbPath)
+        else repo.saveResume(shareId, smbPath, exo.currentPosition)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { savePosition() }
+
+    var stoppedForStandby by remember(exo) { mutableStateOf(false) }
+    fun stopLivePlayback() {
+        if (stoppedForStandby) return
+        stoppedForStandby = true
+        exo.pause()
+        exo.stop()
+        onExit()
+    }
+
+    if (stopInBackground) {
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stopLivePlayback() }
+        val onScreenOff by rememberUpdatedState(::stopLivePlayback)
+        DisposableEffect(context, exo) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action == Intent.ACTION_SCREEN_OFF) onScreenOff()
+                }
+            }
+            ContextCompat.registerReceiver(
+                context, receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            onDispose { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    fun playCurrent() {
+        if (stoppedForStandby) return
+        val url = when {
+            channel != null -> channel.url
+            networkMedia != null -> networkMedia.url
+            share != null && smbPath != null -> proxy.urlFor(smbPath, { SmbClient.file(share, smbPath).length() }) { start -> SmbClient.stream(share, smbPath, start) }
+            else -> null
+        }
+        if (url.isNullOrBlank()) {
+            error = appText(R.string.no_source)
+            return
+        }
+        error = ""
+        unavailable = false
+        if (networkMedia != null) started = false
+        attempt++
+        val http: androidx.media3.datasource.DataSource.Factory =
+            if (share != null) net.yukh.twinbox.net.LenientHttpDataSource.Factory(UA)
+            else DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true)
+        val ds = DefaultDataSource.Factory(context, http)
+        val uri = Uri.parse(url).normalizeScheme()
+        val path = uri.path.orEmpty()
+        val hls = path.endsWith(".m3u8", true) || networkMedia?.mimeType in NetworkMedia.hlsMimeTypes
+        val media = MediaItem.Builder().setUri(uri).apply {
+            if (isTv && hls && bufferSec > 5) {
+                // Media3 ограничивает стартовый запас половиной отставания от эфира.
+                setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(buffer * 2L).build())
+            }
+        }.build()
+        runCatching {
+            val source = when {
+                uri.scheme.equals("rtsp", true) -> RtspMediaSource.Factory()
+                    .setForceUseRtpTcp(true)
+                    .createMediaSource(media)
+                hls -> HlsMediaSource.Factory(ds).createMediaSource(media)
+                else -> ProgressiveMediaSource.Factory(ds).createMediaSource(media)
+            }
+            exo.setMediaSource(source)
+            exo.prepare()
+        }.onFailure {
+            error = it.message?.takeUnless { networkMedia != null } ?: appText(R.string.could_not_start_playback)
+        }
+    }
+
+    LaunchedEffect(channel?.id, shareId, smbPath, networkMedia) {
+        if (channel == null && networkMedia == null && (share == null || smbPath == null)) {
+            error = appText(R.string.file_not_found_on_the_share)
+            return@LaunchedEffect
+        }
+        if (share != null) repo.lastPlayed = resumeKey(shareId, smbPath)
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, isTv).build()
+        playCurrent()
+    }
+
+    DisposableEffect(exo) {
+        val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(value: Boolean, reason: Int) {
+                playing = value
+                if (!value) savePosition()
+            }
+            override fun onTracksChanged(tracksInfo: androidx.media3.common.Tracks) {
+                val list = mutableListOf<TrackChoice>()
+                var audioN = 0
+                var subsN = 0
+                tracksInfo.groups.forEach { g ->
+                    val type = g.type
+                    if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) return@forEach
+                    val tg = g.mediaTrackGroup
+                    for (i in 0 until tg.length) {
+                        val f = tg.getFormat(i)
+                        val audio = type == C.TRACK_TYPE_AUDIO
+                        val n = if (audio) ++audioN else ++subsN
+                        val lang = f.language?.takeUnless { it.equals("und", true) }
+                        val label = (if (audio) appText(R.string.audio) else appText(R.string.subtitles)) + (f.label ?: lang ?: appText(R.string.track_1_s, n))
+                        val short = lang ?: f.label ?: "№$n"
+                        list += TrackChoice(label, short, type, tg, i)
+                    }
+                }
+                tracks = list
+                quality = streamQuality(exo)
+            }
+            override fun onVideoSizeChanged(size: VideoSize) {
+                videoSize = size
+                quality = streamQuality(exo)
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) {
+                    started = true
+                    reconnects = 0
+                }
+                if (state == Player.STATE_READY && startChoice) exo.pause()
+                if (state == Player.STATE_ENDED && !isTv) {
+                    savePosition()
+                    val next = neighbors.second
+                    if (repo.state.value.autoNext && next != null) onNext(next) else onExit()
+                }
+            }
+            override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
+                if (stoppedForStandby) return
+                if (isTv && e.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    exo.seekToDefaultPosition()
+                    exo.prepare()
+                    return
+                }
+                if (isTv && !started) {
+                    unavailable = true
+                    return
+                }
+                if (isTv && reconnects < 5) {
+                    reconnects++
+                    scope.launch {
+                        delay(1_000L * reconnects)
+                        if (stoppedForStandby) return@launch
+                        exo.seekToDefaultPosition()
+                        exo.prepare()
+                    }
+                    return
+                }
+                error = when {
+                    isTv -> appText(R.string.stream_interrupted_1_s, e.errorCodeName)
+                    else -> appText(R.string.could_not_play_the_file_1, e.errorCodeName)
+                }
+            }
+        }
+        exo.addListener(listener)
+        onDispose { exo.removeListener(listener) }
+    }
+
+    LaunchedEffect(exo) {
+        while (true) {
+            positionMs = exo.currentPosition.coerceAtLeast(0)
+            durationMs = if (networkMedia != null && !exo.isCurrentMediaItemSeekable) C.TIME_UNSET else exo.duration
+            delay(500)
+        }
+    }
+
+    var rootFocused by remember { mutableStateOf(false) }
+    var barFocused by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var viewModesOpen by remember { mutableStateOf(false) }
+    var keyTick by remember { mutableIntStateOf(0) }
+    var backEaten by remember { mutableStateOf(false) }
+    var okHeld by remember { mutableStateOf(false) }
+    val focusRoot = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
+    val viewModeFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
+
+    fun closeMenu() {
+        if (!menu) return
+        menu = false
+        runCatching { focusRoot.requestFocus() }
+    }
+
+    fun openMenu() {
+        osd = true
+        menu = true
+    }
+
+    fun closeViewModes() {
+        viewModesOpen = false
+        barFocused = false
+        menu = false
+        osd = false
+    }
+
+    LaunchedEffect(menu) { if (menu) playFocus.requestWhenReady() }
+
+    LaunchedEffect(osd, menu, listOpen, startChoice, barFocused, keyTick, viewModesOpen) {
+        if (osd && !listOpen && !startChoice && !barFocused && !viewModesOpen) {
+            delay(OSD_TIMEOUT)
+            closeMenu()
+            osd = false
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { savePosition() }
+            exo.release()
+        }
+    }
+
+    val order = remember(channels, channel, state.playbackChannelGroup, state.favoriteChannels) {
+        channelsInGroup(channels, state.playbackChannelGroup.ifBlank { ALL_CHANNELS }, state.favoriteChannels, state.recentChannels)
+            .takeIf { channel in it } ?: channels
+    }
+    val audioCount = tracks.count { it.type == C.TRACK_TYPE_AUDIO }
+
+    fun neighbour(delta: Int): TvChannel? {
+        if (order.isEmpty()) return null
+        val cur = order.indexOf(channel)
+        return order[((if (cur < 0) 0 else cur + delta) + order.size) % order.size]
+    }
+
+    fun switchChannel(delta: Int) {
+        if (!isTv) return
+        repo.zapDirection = if (delta < 0) -1 else 1
+        neighbour(delta)?.let(onSwitchChannel)
+    }
+
+    LaunchedEffect(attempt, stoppedForStandby) {
+        if (attempt == 0 || stoppedForStandby) return@LaunchedEffect
+        if (networkMedia != null) {
+            delay(20_000L)
+            if (!stoppedForStandby && !started && exo.playWhenReady && error.isBlank()) {
+                exo.stop()
+                error = appText(R.string.could_not_start_playback)
+            }
+            return@LaunchedEffect
+        }
+        if (!isTv) return@LaunchedEffect
+        // Даём время набрать выбранный запас, прежде чем пропускать канал.
+        delay(10_000L + bufferSec * 1_500L)
+        if (!stoppedForStandby && !started && error.isBlank()) unavailable = true
+    }
+
+    LaunchedEffect(unavailable, listOpen, stoppedForStandby) {
+        if (!unavailable || listOpen || stoppedForStandby) return@LaunchedEffect
+        exo.stop()
+        val next = neighbour(repo.zapDirection)
+        if (next == null || next == channel || skipChain >= minOf(10, order.size - 1)) {
+            unavailable = false
+            error = appText(R.string.could_not_open_channels)
+            return@LaunchedEffect
+        }
+        delay(2_000)
+        if (stoppedForStandby) return@LaunchedEffect
+        repo.skipTarget = next.id
+        repo.skipChain = skipChain + 1
+        onSwitchChannel(next)
+    }
+
+    var pendingSkip by remember(exo, smbPath) { mutableStateOf<SkipSteps?>(null) }
+
+    var switchingFile by remember(smbPath) { mutableStateOf(false) }
+    fun switchFile(path: String) {
+        if (switchingFile || startChoice) return
+        switchingFile = true
+        pendingSkip = null
+        exo.pause()
+        savePosition()
+        onNext(path)
+    }
+
+    fun step(direction: Int, large: Boolean = false) {
+        if (isTv || startChoice || error.isNotBlank() || (networkMedia != null && !exo.isCurrentMediaItemSeekable)) return
+        val previous = pendingSkip
+        val series = previous?.takeIf { it.large == large }
+            ?: SkipSteps(previous?.target(exo.duration) ?: exo.currentPosition, large = large)
+        pendingSkip = series.press(direction).takeUnless { it.count == 0 }
+        osd = true
+    }
+
+    LaunchedEffect(exo, pendingSkip, error) {
+        val series = pendingSkip ?: return@LaunchedEffect
+        if (error.isBlank()) {
+            delay(SkipSteps.DELAY_MS)
+            if (pendingSkip != series) return@LaunchedEffect
+            val target = series.target(exo.duration)
+            exo.seekTo(target)
+            positionMs = target
+        }
+        pendingSkip = null
+    }
+
+    fun pickTrack(t: TrackChoice) {
+        applyTrack(exo, t)
+        if (t.type == C.TRACK_TYPE_AUDIO) currentAudio = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }.indexOf(t).coerceAtLeast(0)
+        if (t.type == C.TRACK_TYPE_TEXT) currentSubs = tracks.filter { it.type == C.TRACK_TYPE_TEXT }.indexOf(t).coerceAtLeast(0)
+    }
+
+    fun pausePlayback() {
+        exo.pause()
+        // The RTSP loader keeps receiving RTP after a local pause.
+        if (rtsp) exo.stop()
+    }
+
+    fun resumePlayback() {
+        if (rtsp && exo.playbackState == Player.STATE_IDLE) playCurrent()
+        exo.play()
+    }
+
+    fun togglePlay() {
+        if (exo.playWhenReady) {
+            pausePlayback()
+        } else {
+            if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0)
+            resumePlayback()
+        }
+        osd = true
+    }
+
+    LaunchedEffect(listOpen, startChoice, error.isBlank(), viewModesOpen) {
+        when {
+            listOpen || startChoice || viewModesOpen -> Unit
+            error.isNotBlank() -> { menu = false; retryFocus.requestWhenReady() }
+            else -> focusRoot.requestWhenReady()
+        }
+    }
+
+    BackHandler {
+        when {
+            viewModesOpen -> closeViewModes()
+            pendingSkip != null -> pendingSkip = null
+            listOpen -> listOpen = false
+            barFocused -> runCatching { focusRoot.requestFocus() }
+            osd && !startChoice && error.isBlank() -> osd = false
+            else -> onExit()
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(focusRoot)
+            .onFocusChanged { rootFocused = it.isFocused }
+            .focusable()
+            .onPreviewKeyEvent { e ->
+                // Compose тратит BACK на увод фокуса с кнопки меню, и BackHandler его не видит.
+                if (e.key == Key.Back && (menu || backEaten || viewModesOpen)) {
+                    if (e.type == KeyEventType.KeyDown) {
+                        backEaten = true
+                        if (viewModesOpen) {
+                            closeViewModes()
+                        } else {
+                            closeMenu()
+                            osd = false
+                        }
+                    } else if (e.type == KeyEventType.KeyUp) {
+                        backEaten = false
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (viewModesOpen) return@onPreviewKeyEvent false
+                if (e.type == KeyEventType.KeyDown) {
+                    keyTick++
+                    val media = !startChoice && when (e.key) {
+                        Key.MediaPlayPause -> { togglePlay(); true }
+                        Key.MediaPlay -> { resumePlayback(); osd = true; true }
+                        Key.MediaPause -> { pausePlayback(); osd = true; true }
+                        Key.MediaStop -> { onExit(); true }
+                        Key.MediaFastForward -> { step(1); true }
+                        Key.MediaRewind -> { step(-1); true }
+                        else -> false
+                    }
+                    if (media) return@onPreviewKeyEvent true
+                }
+                val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                if (ok && okHeld) {
+                    if (e.type == KeyEventType.KeyUp) okHeld = false
+                    return@onPreviewKeyEvent true
+                }
+                if (!rootFocused) return@onPreviewKeyEvent false
+                // OK — по отпусканию: иначе KeyUp достаётся кнопке открывшегося меню и сразу её нажимает.
+                if (ok) {
+                    if (isTv && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount > 0) {
+                        okHeld = true
+                        listOpen = true
+                    } else if (e.type == KeyEventType.KeyUp) {
+                        when {
+                            !isTv -> openMenu()
+                            else -> osd = !osd
+                        }
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // Удержание стрелки на канале — автоповтор, и каналы пролетали бы пачкой.
+                if (isTv && e.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
+                when (e.key) {
+                    Key.DirectionLeft -> { if (isTv) switchChannel(-1) else step(-1); true }
+                    Key.DirectionRight -> { if (isTv) switchChannel(+1) else step(1); true }
+                    Key.DirectionUp -> {
+                        if (isTv) osd = true else step(1, large = true)
+                        true
+                    }
+                    Key.Menu -> {
+                        if (isTv) listOpen = true else openMenu()
+                        true
+                    }
+                    Key.DirectionDown -> {
+                        when {
+                            !isTv -> step(-1, large = true)
+                            osd -> runCatching { viewModeFocus.requestFocus() }
+                            else -> osd = true
+                        }
+                        true
+                    }
+                    Key.PageUp, Key.ChannelUp -> { switchChannel(+1); true }
+                    Key.PageDown, Key.ChannelDown -> { switchChannel(-1); true }
+                    Key.Spacebar -> { togglePlay(); true }
+                    else -> false
+                }
+            },
+    ) {
+        VideoSurface(exo, playing, videoSize, state.videoViewMode)
+        // Жесты по видео (под OSD): тап — показать/скрыть, двойной — выход.
+        // На телефоне в эфире: долгий тап — список, горизонтальный свайп — канал±.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(listOpen, startChoice, error, isTv, phone, viewModesOpen) {
+                    if (listOpen || startChoice || viewModesOpen || error.isNotBlank()) return@pointerInput
+                    detectTapGestures(
+                        onDoubleTap = {
+                            runCatching { savePosition() }
+                            onExit()
+                        },
+                        onLongPress = {
+                            if (phone && isTv) {
+                                osd = true
+                                listOpen = true
+                            }
+                        },
+                        onTap = {
+                            when {
+                                phone -> osd = !osd
+                                !isTv -> openMenu()
+                                else -> osd = !osd
+                            }
+                        },
+                    )
+                }
+                .pointerInput(listOpen, startChoice, error, isTv, phone, viewModesOpen) {
+                    if (!phone || !isTv || listOpen || startChoice || viewModesOpen || error.isNotBlank()) return@pointerInput
+                    var total = 0f
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            when {
+                                total < -80f -> switchChannel(+1)
+                                total > 80f -> switchChannel(-1)
+                            }
+                            total = 0f
+                        },
+                        onHorizontalDrag = { _, dx -> total += dx },
+                    )
+                },
+        )
+        if (error.isNotBlank()) {
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(error, color = TextMain, fontSize = 20.sp, modifier = Modifier.padding(40.dp))
+                    PillButton(appText(R.string.retry), { playCurrent() }, focusRequester = retryFocus)
+                }
+            }
+        }
+        if (unavailable && !listOpen) {
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
+                Text(appText(R.string.channel_unavailable_switching_to_the_next), color = TextMain, fontSize = 20.sp, modifier = Modifier.padding(40.dp))
+            }
+        }
+
+        if (!phone && isTv && osd && !listOpen && !viewModesOpen && error.isBlank()) {
+            FlowRow(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .tvSafeAreaPadding()
+                    .onFocusChanged { barFocused = it.hasFocus }
+                    .onPreviewKeyEvent { e ->
+                        if (e.key != Key.DirectionUp || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        runCatching { focusRoot.requestFocus() }
+                        true
+                    },
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PillButton(
+                    appText(R.string.video_view_mode),
+                    { viewModesOpen = true },
+                    focusRequester = viewModeFocus,
+                )
+                if (audioCount > 1) {
+                    TrackSwitchBar(tracks, currentAudio, currentSubs, null, ::pickTrack, subtitles = false)
+                }
+            }
+        }
+
+        if (startChoice && !isTv) {
+            ResumeDialog(
+                title = smbPath?.substringAfterLast('/').orEmpty(),
+                positionMs = resumeAt,
+                durationMs = durationMs,
+                onResume = {
+                    startChoice = false
+                    exo.seekTo(resumeAt)
+                    exo.play()
+                    osd = true
+                },
+                onRestart = {
+                    startChoice = false
+                    repo.clearResume(shareId, smbPath)
+                    exo.seekTo(0)
+                    exo.play()
+                    osd = true
+                },
+            )
+        }
+
+        if (osd && !listOpen && !startChoice && !viewModesOpen && error.isBlank()) {
+            val shownPosition = pendingSkip?.target(durationMs) ?: positionMs
+            val program = channel?.let { epg.now(net.yukh.twinbox.iptv.M3u.epgKeys(it)) }
+            val epgLine = program?.let { "${it.start.hhmm()}–${it.stop.hhmm()}  ${it.title}" }.orEmpty()
+            val previousFile = neighbors.first?.let { path -> { switchFile(path) } }
+            val nextFile = neighbors.second?.let { path -> { switchFile(path) } }
+            if (phone) {
+                PhonePlayerChrome(
+                    title = when {
+                        channel != null -> listOfNotNull(channel.number?.let { "$it" }, channel.name).joinToString("  ")
+                        else -> networkMedia?.title ?: smbPath?.substringAfterLast('/').orEmpty()
+                    },
+                    subtitle = when {
+                        channel != null -> epgLine
+                        else -> share?.name.orEmpty()
+                    },
+                    logoUrl = channel?.logo.orEmpty(),
+                    quality = quality,
+                    playing = playing,
+                    isLive = isTv,
+                    positionMs = shownPosition,
+                    durationMs = durationMs,
+                    tracks = tracks,
+                    currentAudio = currentAudio,
+                    currentSubs = currentSubs,
+                    onBack = {
+                        runCatching { savePosition() }
+                        onExit()
+                    },
+                    onDismiss = { osd = false },
+                    onPlayPause = ::togglePlay,
+                    onPreviousFile = previousFile,
+                    onNextFile = nextFile,
+                    onRewind = { step(-1) },
+                    onForward = { step(1) },
+                    onStop = {
+                        runCatching { savePosition() }
+                        onExit()
+                    },
+                    onSeek = { ms ->
+                        pendingSkip = null
+                        exo.seekTo(ms)
+                        osd = true
+                    },
+                    onPrevChannel = { switchChannel(-1) },
+                    onNextChannel = { switchChannel(+1) },
+                    onChannelList = { listOpen = true },
+                    onViewMode = { viewModesOpen = true },
+                    onPickTrack = ::pickTrack,
+                )
+            } else {
+                PlayerOsd(
+                    channel = channel,
+                    share = share,
+                    smbPath = smbPath,
+                    networkTitle = networkMedia?.title,
+                    playing = playing,
+                    epgText = epgLine,
+                    epgDesc = program?.desc.orEmpty(),
+                    quality = quality,
+                )
+                if (!isTv) {
+                    FileControls(
+                        menu = menu,
+                        playing = playing,
+                        positionMs = shownPosition,
+                        durationMs = durationMs,
+                        tracks = tracks,
+                        currentAudio = currentAudio,
+                        currentSubs = currentSubs,
+                        playFocus = playFocus,
+                        onPreviousFile = previousFile,
+                        onNextFile = nextFile,
+                        onRewind = { step(-1) },
+                        onPlayPause = ::togglePlay,
+                        onStop = onExit,
+                        onForward = { step(1) },
+                        onPickTrack = ::pickTrack,
+                        onViewMode = { viewModesOpen = true },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .onPreviewKeyEvent { e ->
+                                if (!menu || e.key != Key.DirectionUp || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                closeMenu()
+                                true
+                            },
+                    )
+                }
+            }
+        }
+
+        if (!phone && !isTv && !playing && !osd && !startChoice && error.isBlank()) {
+            Text(
+                "❚❚",
+                fontSize = 24.sp,
+                color = Accent,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .tvSafeAreaPadding()
+                    .background(Color(0x99000000), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
+
+        if (viewModesOpen) {
+            Box(Modifier.fillMaxSize().tvSafeAreaPadding()) {
+                VideoViewModeScreen(state.videoViewMode) { mode ->
+                    repo.setVideoViewMode(mode)
+                    closeViewModes()
+                }
+            }
+        }
+
+        if (listOpen && isTv) {
+            ChannelListOverlay(
+                channels = order,
+                selectedIndex = order.indexOf(channel),
+                epgNow = { ch -> epg.now(net.yukh.twinbox.iptv.M3u.epgKeys(ch))?.title.orEmpty() },
+                onPick = { ch -> listOpen = false; onSwitchChannel(ch) },
+                onClose = { listOpen = false },
+            )
+        }
+    }
+}
+
+/** Дорожка для ручного выбора: аудио или субтитры (их кнопками на пульте не найти). */
+data class TrackChoice(
+    val label: String,
+    /** короткая подпись для кнопки: «ru», «eng», «выкл» */
+    val short: String,
+    val type: Int,
+    val group: androidx.media3.common.TrackGroup,
+    val index: Int,
+)
+
+private fun applyTrack(exo: ExoPlayer, choice: TrackChoice) {
+    exo.trackSelectionParameters = exo.trackSelectionParameters
+        .buildUpon()
+        .setOverrideForType(
+            androidx.media3.common.TrackSelectionOverride(choice.group, listOf(choice.index)),
+        )
+        .build()
+}
+
+internal fun qualityClass(w: Int, h: Int) = when {
+    w >= 3000 || h >= 2000 -> "4K"
+    w >= 1900 || h >= 1000 -> "Full HD"
+    w >= 1200 || h >= 700 -> "HD"
+    else -> "SD"
+}
+
+private fun streamQuality(exo: ExoPlayer): String {
+    val f = exo.videoFormat ?: return ""
+    if (f.width <= 0 || f.height <= 0) return ""
+    val parts = mutableListOf("${f.width}×${f.height}", qualityClass(f.width, f.height))
+    if (f.frameRate > 0) parts += appText(R.string.label_1_s_fps, f.frameRate.roundToInt())
+    if (f.bitrate > 0) parts += appText(R.string.label_1_1f_mbps, f.bitrate / 1e6)
+    return parts.joinToString(" · ")
+}

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="our_projects">Our projects</string>
+    <string name="project_termiport_description">Terminal and SSH client</string>
+    <string name="project_currency_name">Currency Converter</string>
+    <string name="project_currency_description">Currency converter for Android · F-Droid</string>
+    <string name="project_link_scan">Scan the QR code with your phone to open the website.</string>
+    <string name="project_link_close">Close</string>
+    <string name="project_xui_manual_name">3X-UI manual</string>
+    <string name="project_xui_manual_description">Documentation for the 3X-UI panel</string>
+    <string name="project_netadm_description">Tools for network and system administrators</string>
+    <string name="about_app_title">About</string>
+    <string name="about_app_subtitle">Version, updates, our projects</string>
+    <string name="about_debug_build">Debug build</string>
+    <string name="about_release_build">Release</string>
+    <string name="about_build_details">%1$s · %2$d · key %3$s</string>
+    <string name="about_updates">Updates</string>
+    <string name="about_check_updates">Check for updates</string>
+    <string name="about_auto_update">Check at startup</string>
+    <string name="about_auto_update_on">On</string>
+    <string name="about_auto_update_off">Off</string>
+    <string name="project_xui_description">Manage 3X-UI panels from your phone</string>
+    <string name="app_language">Language</string>
+    <string name="system_language">System language</string>
+    <string name="language_russian" translatable="false">Русский</string>
+    <string name="language_english" translatable="false">English</string>
+    <string name="language_simplified_chinese" translatable="false">简体中文</string>
+</resources>

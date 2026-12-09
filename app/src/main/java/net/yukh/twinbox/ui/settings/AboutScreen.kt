@@ -1,0 +1,150 @@
+package net.yukh.twinbox.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import net.yukh.twinbox.BuildConfig
+import net.yukh.twinbox.R
+import net.yukh.twinbox.data.AppRepo
+import net.yukh.twinbox.ui.common.AutoFocus
+import net.yukh.twinbox.ui.common.PillButton
+import net.yukh.twinbox.ui.common.QrView
+import net.yukh.twinbox.ui.common.ScreenScaffold
+import net.yukh.twinbox.ui.common.screenContentPad
+import net.yukh.twinbox.ui.theme.TextDim
+import net.yukh.twinbox.ui.theme.TextMain
+import net.yukh.twinbox.update.UpdateChecker
+import net.yukh.twinbox.update.UpdateConfig
+
+@Composable
+fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Unit) {
+    val state by repo.state.collectAsStateWithLifecycle()
+    val firstFocus = remember { FocusRequester() }
+    val certificate = remember(updater) { updater.installedCertSha256().take(12) }
+    val uriHandler = LocalUriHandler.current
+    var projectQrUrl by remember { mutableStateOf<String?>(null) }
+    fun openProject(url: String) {
+        try {
+            uriHandler.openUri(url)
+        } catch (_: IllegalArgumentException) {
+            projectQrUrl = url
+        }
+    }
+
+    AutoFocus(firstFocus)
+    ScreenScaffold(stringResource(R.string.about_app_title)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = PaddingValues(bottom = 48.dp),
+        ) {
+            item {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 9.dp)) {
+                    Text("Twinbox ${BuildConfig.VERSION_NAME}", fontSize = 17.sp, color = TextMain)
+                    val buildType = stringResource(if (BuildConfig.DEBUG) R.string.about_debug_build else R.string.about_release_build)
+                    Text(
+                        stringResource(R.string.about_build_details, buildType, BuildConfig.APP_VERSION_CODE, certificate),
+                        fontSize = 12.sp,
+                        color = TextDim,
+                    )
+                }
+            }
+
+            if (!BuildConfig.FDROID) {
+                item { SectionTitle(stringResource(R.string.about_updates)) }
+                item {
+                    SettingsRow(
+                        title = stringResource(R.string.about_check_updates),
+                        subtitle = "GitHub: ${UpdateConfig.DEFAULT_GITHUB_REPO}",
+                        focusRequester = firstFocus,
+                        onClick = onCheckUpdates,
+                    )
+                }
+                item {
+                    SettingsRow(
+                        stringResource(R.string.about_auto_update),
+                        stringResource(if (state.autoUpdate) R.string.about_auto_update_on else R.string.about_auto_update_off),
+                    ) { repo.setAutoUpdate(!state.autoUpdate) }
+                }
+            }
+
+            item { SectionTitle(stringResource(R.string.our_projects)) }
+            item {
+                SettingsRow(
+                    "TermiPort",
+                    stringResource(R.string.project_termiport_description),
+                    focusRequester = firstFocus.takeIf { BuildConfig.FDROID },
+                ) {
+                    openProject("https://termiport.com/")
+                }
+            }
+            item {
+                SettingsRow(
+                    stringResource(R.string.project_currency_name),
+                    stringResource(R.string.project_currency_description),
+                ) { openProject("https://f-droid.org/packages/net.yukh.currency/") }
+            }
+            item {
+                SettingsRow("3X-UI Manager", stringResource(R.string.project_xui_description)) {
+                    openProject("https://yukh.net/3x-ui-manager/")
+                }
+            }
+            item {
+                SettingsRow(
+                    stringResource(R.string.project_xui_manual_name),
+                    stringResource(R.string.project_xui_manual_description),
+                ) { openProject("https://github.com/yukh975/3X-UI-Manual") }
+            }
+            item {
+                SettingsRow("netadm.pro", stringResource(R.string.project_netadm_description)) {
+                    openProject("https://netadm.pro")
+                }
+            }
+        }
+    }
+    projectQrUrl?.let { url ->
+        val closeFocus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { projectQrUrl = null },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(stringResource(R.string.project_link_scan))
+                    QrView(url, size = 160)
+                    Text(url)
+                }
+            },
+            confirmButton = {
+                AutoFocus(closeFocus)
+                PillButton(
+                    stringResource(R.string.project_link_close),
+                    onClick = { projectQrUrl = null },
+                    focusRequester = closeFocus,
+                )
+            },
+        )
+    }
+}

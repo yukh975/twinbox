@@ -1,0 +1,361 @@
+package net.yukh.twinbox.ui.home
+
+import net.yukh.twinbox.appText
+import net.yukh.twinbox.ui.common.buttonSurface
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import net.yukh.twinbox.R
+import net.yukh.twinbox.data.AppRepo
+import net.yukh.twinbox.data.favoriteFolders
+import net.yukh.twinbox.data.smbCounts
+import net.yukh.twinbox.data.favoriteKey
+import net.yukh.twinbox.iptv.Epg
+import net.yukh.twinbox.iptv.M3u
+import net.yukh.twinbox.iptv.TvChannel
+import net.yukh.twinbox.ui.common.PillButton
+import net.yukh.twinbox.ui.common.isTvDevice
+import net.yukh.twinbox.ui.common.tvAutoFocus
+import net.yukh.twinbox.ui.iptv.FAVORITE_CHANNELS
+import net.yukh.twinbox.ui.iptv.RECENT_CHANNELS
+import net.yukh.twinbox.ui.iptv.channelGroupLabel
+import net.yukh.twinbox.ui.iptv.channelsInGroup
+import net.yukh.twinbox.ui.theme.Accent
+import net.yukh.twinbox.ui.theme.Bg
+import net.yukh.twinbox.ui.theme.Live
+import net.yukh.twinbox.ui.theme.TextDim
+import net.yukh.twinbox.ui.theme.TextMain
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun HomeScreen(
+    repo: AppRepo,
+    onTv: () -> Unit,
+    onGuide: () -> Unit,
+    onSmb: () -> Unit,
+    onDlna: () -> Unit,
+    onOpenLink: () -> Unit,
+    onSettings: () -> Unit,
+    onAbout: () -> Unit,
+    onPlayChannel: (TvChannel) -> Unit,
+    incomingLink: String? = null,
+    onLinkConsumed: () -> Unit,
+    onImported: (String) -> Unit,
+    updateAvailable: Boolean = false,
+    onOpenUpdate: () -> Unit = {},
+    onOpenShare: (shareId: String, path: String) -> Unit = { _, _ -> },
+) {
+    val st by repo.state.collectAsState()
+    val channels by repo.channels.collectAsState()
+    val epg by repo.epg.collectAsState()
+    val sync by repo.sync.collectAsState()
+    val tv = isTvDevice()
+    var lastTile by rememberSaveable { mutableStateOf(0) }
+
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Bg).windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
+        val compact = !tv || maxWidth < 980.dp
+        val padH = if (tv && compact) 12.dp else 16.dp
+        val padV = if (tv && compact) 12.dp else 16.dp
+        val gap = if (compact) 10.dp else 14.dp
+        val tileH = if (compact) 110.dp else 132.dp
+        val perRow = if (maxWidth >= (if (tv) 480.dp else 640.dp)) 2 else 1
+
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = padH, vertical = padV)) {
+        if (updateAvailable) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(Accent.copy(alpha = 0.12f)).padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(appText(R.string.twinbox_update_available), color = Accent, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                PillButton(appText(R.string.refresh), onOpenUpdate)
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+        Text("Twinbox", fontSize = if (compact) 26.sp else 34.sp, fontWeight = FontWeight.SemiBold, color = Accent)
+        Spacer(Modifier.height(if (compact) 16.dp else 22.dp))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(gap),
+            maxItemsInEachRow = perRow,
+        ) {
+            val tileMod = Modifier.weight(1f).heightIn(min = tileH)
+            Tile(
+                "IPTV",
+                Icons.Filled.LiveTv,
+                when {
+                    sync.updatingPlaylists() -> sync.text
+                    channels.isNotEmpty() -> appText(R.string.channels_1_s_82, channels.size)
+                    st.playlists.isNotEmpty() -> sync.text.ifBlank { appText(R.string.refreshing_playlist) }
+                    else -> appText(R.string.no_playlist_added)
+                },
+                autoFocus = tv && lastTile == 0,
+                modifier = tileMod,
+                onClick = {
+                    lastTile = 0
+                    repo.setChannelGroup(FAVORITE_CHANNELS)
+                    onTv()
+                },
+            )
+            Tile(
+                appText(R.string.tv_guide),
+                Icons.Filled.CalendarMonth,
+                when {
+                    sync.updatingGuide() && epg.channels.isEmpty() -> appText(R.string.refreshing_guide)
+                    channels.isEmpty() && st.playlists.isEmpty() -> appText(R.string.no_channels)
+                    epg.channels.isEmpty() -> appText(R.string.not_loaded_yet)
+                    else -> appText(R.string.now_and_next)
+                },
+                autoFocus = tv && lastTile == 1,
+                modifier = tileMod,
+                onClick = { lastTile = 1; onGuide() },
+            )
+            Tile(
+                "SMB/CIFS",
+                Icons.Filled.Storage,
+                when {
+                    st.servers.isEmpty() -> appText(R.string.not_set_up)
+                    else -> smbCounts(st.servers.size, st.favoriteFolders().size)
+                },
+                autoFocus = tv && lastTile == 2,
+                modifier = tileMod,
+                onClick = { lastTile = 2; onSmb() },
+            )
+            Tile(
+                "DLNA / UPnP",
+                Icons.Filled.Cast,
+                appText(R.string.dlna_network_libraries),
+                autoFocus = tv && lastTile == 5,
+                modifier = tileMod,
+                onClick = { lastTile = 5; onDlna() },
+            )
+            Tile(
+                appText(R.string.open_network_link),
+                Icons.Filled.Link,
+                "HTTP, HTTPS, RTSP",
+                autoFocus = tv && lastTile == 6,
+                modifier = tileMod,
+                onClick = { lastTile = 6; onOpenLink() },
+            )
+            Tile(
+                appText(R.string.settings),
+                Icons.Filled.Settings,
+                appText(R.string.playlists_epg_smb),
+                autoFocus = tv && lastTile == 3,
+                modifier = tileMod,
+                onClick = { lastTile = 3; onSettings() },
+            )
+            Tile(
+                stringResource(R.string.about_app_title),
+                Icons.Filled.Info,
+                stringResource(R.string.about_app_subtitle),
+                autoFocus = tv && lastTile == 4,
+                modifier = tileMod,
+                onClick = { lastTile = 4; onAbout() },
+            )
+        }
+
+        if (incomingLink != null) {
+            Spacer(Modifier.height(24.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(appText(R.string.open_this_link_in_twinbox), fontSize = 18.sp, color = TextMain)
+                    Text(incomingLink, fontSize = 12.sp, color = TextDim, maxLines = if (tv) 1 else Int.MAX_VALUE)
+                }
+                PillButton(appText(R.string.add_playlist_93), { onImported(incomingLink); onLinkConsumed() })
+            }
+        }
+
+        val favorites = remember(st.favorites, st.shares) { st.favoriteFolders() }
+        if (favorites.isNotEmpty()) {
+            Spacer(Modifier.height(30.dp))
+            Text(appText(R.string.favorites), fontSize = 22.sp, color = TextMain)
+            Spacer(Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(favorites, key = { (s, path) -> favoriteKey(s.id, path) }) { (s, path) ->
+                    FavoriteShareCard(s, path) { onOpenShare(s.id, path) }
+                }
+            }
+        }
+        val favChannels = remember(channels, st.favoriteChannels) {
+            channelsInGroup(channels, FAVORITE_CHANNELS, st.favoriteChannels, emptyList())
+        }
+        ChannelShelf(appText(R.string.favorite_channels), favChannels, epg) { channel ->
+            repo.setChannelGroup(FAVORITE_CHANNELS)
+            onPlayChannel(channel)
+        }
+
+        val recentChannels = remember(channels, st.recentChannels) {
+            channelsInGroup(channels, RECENT_CHANNELS, emptyList(), st.recentChannels)
+                .distinctBy { it.id }
+                .take(10)
+        }
+        ChannelShelf(appText(R.string.recently_watched_channels), recentChannels, epg) { channel ->
+            // Keep channel switching in a stable group, as in the IPTV Recent category.
+            repo.setChannelGroup(channel.group)
+            onPlayChannel(channel)
+        }
+    }
+    }
+}
+
+@Composable
+private fun ChannelShelf(
+    title: String,
+    channels: List<TvChannel>,
+    epg: Epg,
+    onPlay: (TvChannel) -> Unit,
+) {
+    if (channels.isEmpty()) return
+    Spacer(Modifier.height(36.dp))
+    Text(title, fontSize = 22.sp, color = TextMain)
+    Spacer(Modifier.height(10.dp))
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(channels, key = { it.id }) { ch ->
+            ChannelCard(ch, epg.now(M3u.epgKeys(ch))?.title.orEmpty()) { onPlay(ch) }
+        }
+    }
+}
+
+/** Плитка раздела: выбирается пультом целиком, под фокусом — рамка и светлее фон. */
+@Composable
+private fun Tile(
+    title: String,
+    icon: ImageVector,
+    subtitle: String,
+    autoFocus: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val tv = isTvDevice()
+    Column(
+        modifier
+            .buttonSurface()
+            .let { if (autoFocus) it.tvAutoFocus() else it }
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = if (tv) Arrangement.SpaceBetween else Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier.size(28.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, modifier = Modifier.size(24.dp), tint = TextMain)
+        }
+        Row(verticalAlignment = Alignment.Bottom) {
+            Column {
+                Text(title, fontSize = 18.sp, color = TextMain)
+                Text(subtitle, fontSize = 13.sp, color = TextDim)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteShareCard(s: net.yukh.twinbox.data.Share, path: String, onClick: () -> Unit) {
+    val tv = isTvDevice()
+    Column(
+        Modifier
+            .width(196.dp)
+            .buttonSurface()
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+    ) {
+        Text("★", fontSize = 18.sp, color = Accent)
+        Spacer(Modifier.height(6.dp))
+        Text(path.substringAfterLast('/').ifBlank { s.name }, fontSize = 18.sp, color = TextMain, maxLines = if (tv) 1 else Int.MAX_VALUE)
+        Text(if (path.isBlank()) s.host else "${s.name} · ${s.host}", fontSize = 12.sp, color = TextDim, maxLines = if (tv) 1 else Int.MAX_VALUE)
+    }
+}
+
+@Composable
+private fun ChannelCard(ch: TvChannel, now: String, onClick: () -> Unit) {
+    val tv = isTvDevice()
+    Column(
+        Modifier
+            .width(190.dp)
+            .buttonSurface()
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+    ) {
+        Box(
+            Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0B0E12)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (ch.logo.isNotBlank()) {
+                AsyncImage(model = ch.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(6.dp))
+            } else {
+                Text(ch.name.take(2), fontSize = 26.sp, color = TextDim)
+            }
+            if (tv && now.isNotBlank()) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(Live).padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Text(if (now.length > 18) now.take(18) + "…" else now, fontSize = 10.sp, color = TextMain)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(ch.name, fontSize = 15.sp, color = TextMain, maxLines = if (tv) 1 else Int.MAX_VALUE)
+        Text(channelGroupLabel(ch.group), fontSize = 12.sp, color = TextDim, maxLines = if (tv) 1 else Int.MAX_VALUE)
+        if (!tv && now.isNotBlank()) Text(now, fontSize = 12.sp, color = TextDim)
+    }
+}

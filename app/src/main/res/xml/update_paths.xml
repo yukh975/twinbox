@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- скачанные APK обновлений (ApkInstaller) -->
+    <external-files-path name="updates" path="updates/" />
+    <!-- на случай старого пути через кэш -->
+    <cache-path name="update" path="update/" />
+</paths>

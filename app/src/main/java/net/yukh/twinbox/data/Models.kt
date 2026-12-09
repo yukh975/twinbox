@@ -1,0 +1,153 @@
+package net.yukh.twinbox.data
+
+import net.yukh.twinbox.R
+import net.yukh.twinbox.appQuantity
+import android.content.Context
+import android.util.Log
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.json.Json
+
+/** Каналы и EPG из M3U/XMLTV и шары SMB. Всё — простой JSON в filesDir. */
+@Serializable
+data class AppState(
+    val playlists: List<Playlist> = emptyList(),
+    /** SMB-серверы: адрес + логин/пароль, внутри — список шар (как в Kodi) */
+    val servers: List<Server> = emptyList(),
+    /** все шары этого сервера, за которые заходили, в порядке посещения */
+    val shares: List<Share> = emptyList(),
+    /** избранное с главной: id Share или favoriteKey папки внутри неё */
+    val favorites: List<String> = emptyList(),
+    /** URL полного XMLTV-гида (x-tvg-url); может быть несколько, разделитель "|" */
+    val epgUrl: String = "",
+    val lastChannelKey: String? = null,
+    val lastShareId: String? = null,
+    val lastPath: String = "",
+    val favoriteFolderPaths: Map<String, String> = emptyMap(),
+    /** проверять обновления на GitHub при запуске */
+    val autoUpdate: Boolean = true,
+    val autoNext: Boolean = false,
+    val bufferSec: Int = 5,
+    val iptvBufferSec: Int? = null,
+    val videoViewMode: VideoViewMode = VideoViewMode.FIT,
+    /** избранные каналы — по имени: id канала зависит от позиции в плейлисте */
+    val favoriteChannels: List<String> = emptyList(),
+    val recentChannels: List<String> = emptyList(),
+    val channelGroup: String = "",
+    @Transient val playbackChannelGroup: String = "",
+    /** где остановились в файлах шары: "shareId|path" → позиция, мс */
+    val resume: Map<String, Long> = emptyMap(),
+    val watched: Set<String> = emptySet(),
+)
+
+@Serializable
+enum class VideoViewMode {
+    @SerialName("fit") FIT,
+    @SerialName("stretch") STRETCH,
+    @SerialName("original") ORIGINAL,
+}
+
+val IPTV_BUFFER_OPTIONS = listOf(2, 5, 10, 15, 20, 30, 45, 60)
+val SMB_BUFFER_OPTIONS = listOf(2, 5, 10, 20, 30)
+
+fun AppState.iptvBufferSeconds(): Int =
+    (iptvBufferSec ?: bufferSec).coerceIn(IPTV_BUFFER_OPTIONS.first(), IPTV_BUFFER_OPTIONS.last())
+
+@Serializable
+data class Playlist(
+    val id: String,
+    val name: String,
+    /** Ссылка на M3U (как у OTT Navigator: http(s)-ссылка), либо локальный файл */
+    val url: String,
+    /** после загрузки */
+    val channelCount: Int = 0,
+    val loadedAt: Long = 0,
+    /** ошибка последней загрузки; пусто — успешно */
+    val error: String = "",
+    val isXtream: Boolean = false,
+)
+
+/** SMB-шара: smb://host/share/path, логин/пароль опционально */
+@Serializable
+data class Server(
+    val id: String,
+    /** подпись для экрана: имя хоста или адрес */
+    val host: String,
+    val name: String = "",
+    val domain: String = "",
+    val user: String = "",
+    val password: String = "",
+    /** последняя ошибка входа (нет доступа/хост недоступен); пусто — всё ок */
+    val error: String = "",
+    val lastUsed: Long = 0,
+)
+
+@Serializable
+data class Share(
+    val id: String,
+    val name: String,
+    val host: String,
+    val share: String = "",
+    val domain: String = "",
+    val user: String = "",
+    val password: String = "",
+    val kind: ShareKind = ShareKind.SMB,
+)
+
+fun resumeKey(shareId: String?, path: String?): String = "${shareId.orEmpty()}|${path.orEmpty()}"
+
+fun favoriteKey(shareId: String, path: String): String = if (path.isBlank()) shareId else resumeKey(shareId, path)
+
+fun String.isInFolder(folder: String): Boolean =
+    folder.isEmpty() || this == folder || startsWith("$folder/")
+
+fun AppState.favoriteStartPath(shareId: String, folder: String): String {
+    val saved = favoriteFolderPaths[favoriteKey(shareId, folder)]
+        ?: lastPath.takeIf { lastShareId == shareId }
+    return saved?.takeIf { it.isInFolder(folder) } ?: folder
+}
+
+fun AppState.favoriteFolders(): List<Pair<Share, String>> = favorites.mapNotNull { key ->
+    shares.firstOrNull { it.id == key.substringBefore('|') }?.let { it to key.substringAfter('|', "") }
+}
+
+/** «1 сервер · 3 избранные папки» — папки не путаются с серверами. */
+fun smbCounts(servers: Int, favoriteFolders: Int): String {
+    val serversText = appQuantity(R.plurals.server_count, servers)
+    if (favoriteFolders == 0) return serversText
+    return serversText + " · " + appQuantity(R.plurals.favorite_folder_count, favoriteFolders)
+}
+
+fun shareId(host: String, name: String) = "sh-$host-${name.lowercase()}"
+
+fun Share.isOn(server: Server) = host == server.host && user == server.user && domain == server.domain
+
+@Serializable
+enum class ShareKind { SMB }
+
+internal val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
+
+class PrefsStore(context: Context) {
+    private val file = java.io.File(context.filesDir, "state.json")
+
+    fun load(): AppState = runCatching {
+        if (!file.exists()) AppState() else json.decodeFromString<AppState>(file.readText())
+    }.onFailure { Log.e(TAG, "state.json не прочитан", it) }.getOrDefault(AppState())
+
+    @Synchronized
+    fun save(state: AppState): Boolean =
+        runCatching {
+            val tmp = java.io.File(file.parentFile, "state.json.tmp")
+            tmp.writeText(json.encodeToString(AppState.serializer(), state))
+            check(tmp.renameTo(file)) { "rename ${tmp.name}" }
+            true
+        }.getOrElse {
+            Log.e(TAG, "state.json не сохранён", it)
+            false
+        }
+
+    private companion object {
+        const val TAG = "Twinbox"
+    }
+}
