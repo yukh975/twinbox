@@ -1,5 +1,11 @@
 # Twinbox release notes
 
+## 26.12.9.108 — DLNA, direct links and RTSP
+
+- The DLNA / UPnP screen discovers media servers on the local network. Browse folders and play audio or video, or enter a server's description URL manually.
+- Open link plays direct HTTP and HTTPS media links, including HLS, and RTSP streams over TCP. RTSP disconnects on pause and reconnects to the live stream when you resume.
+- Network playback uses memory buffers. DLNA listings are loaded one page at a time, and media is streamed without a temporary copy on disk.
+
 ## 26.12.9.106 — Backup codes on phones and IPTV standby
 
 - After creating a cloud backup on an Android phone, tap Copy code to put all 16 digits on the clipboard without spaces. During entry, the field displays four groups of four digits.
