@@ -1,6 +1,8 @@
 # Twinbox
 
-[Website](https://twinbox.yukh.net/) · [Documentation](https://twinbox.yukh.net/docs/)
+**English** · [Русский](README.ru.md) · [简体中文](README.zh.md)
+
+[Website](https://twinbox.yukh.net/) · [Documentation](https://twinbox.yukh.net/docs/) · [Changelog](CHANGELOG.md)
 
 A lightweight IPTV, SMB and DLNA media player for Android TV and Android phones.
 
