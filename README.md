@@ -36,7 +36,10 @@ APKs are signed with the Twinbox production key (certificate SHA-256
 `d3bfa6959ca492634df54bdaa37d4b3a13127703c57d14d2cfe87b316ee44bfe`). The app
 verifies the package and signature before installing an update.
 
-## Other projects
+## Our projects
 
+- [TermiPort](https://termiport.com/?lang=en)
+- [3X-UI Manager](https://yukh.net/3x-ui-manager/)
 - [Currency Converter](https://f-droid.org/packages/net.yukh.currency/)
-- [TermiPort](https://termiport.com/)
+- [3X-UI manual](https://github.com/yukh975/3X-UI-Manual)
+- [netadm.pro](https://netadm.pro)
