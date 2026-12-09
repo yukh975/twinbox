@@ -1,5 +1,10 @@
 # Twinbox release notes
 
+## 26.12.9.105 — Shared video scaling and backup restore fixes
+
+- Choose Fit, Stretch or Original size during playback or in Settings. The mode is saved and applies to both IPTV and SMB. Fit keeps the whole frame visible and leaves a safe margin on TVs that crop the edges.
+- Recovery codes are visible as you enter them. After a backup is checked, the remote focuses Replace settings. Directional navigation in playlist, guide URL and SMB server forms leads to the main action.
+
 ## 26.12.9.104 — Menus for smaller TVs and recently watched channels
 
 - Twinbox menus adapt to the available TV screen width. Percentage-based margins keep controls away from the edges, and buttons and remote hints wrap when space is tight.
