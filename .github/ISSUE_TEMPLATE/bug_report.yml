@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a bug in an existing Twinbox feature
+body:
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: This report is about a bug in an existing Twinbox feature. Twinbox accepts bug reports for existing features only.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Twinbox version
+      description: You can find the version in About.
+      placeholder: 26.12.9.109
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: Xiaomi Mi TV Stick 4K, Android TV 11
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Tell us which feature you used and what you did before the bug appeared.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true

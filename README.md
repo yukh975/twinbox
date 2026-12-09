@@ -21,7 +21,7 @@ for the built-in updater are distributed through GitHub Releases.
 To keep Twinbox lightweight, the feature set is fixed. Development is
 limited to fixing bugs in existing features.
 
-[Report a bug on GitHub](https://github.com/yukh975/twinbox/issues/new).
+[Report a bug on GitHub](https://github.com/yukh975/twinbox/issues/new?template=bug_report.yml).
 
 ## Install
 
