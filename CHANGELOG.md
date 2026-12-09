@@ -1,5 +1,9 @@
 # Twinbox release notes
 
+## 26.12.9.109 — New Android package ID
+
+- Android installs Twinbox as a separate app under `net.yukh.twinbox`. To keep your settings, create an encrypted backup in the old app, install the new APK manually, then restore the backup in the new app.
+
 ## 26.12.9.108 — DLNA, direct links and RTSP
 
 - The DLNA / UPnP screen discovers media servers on the local network. Browse folders and play audio or video, or enter a server's description URL manually.
