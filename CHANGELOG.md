@@ -4,6 +4,10 @@
 
 [README](README.md)
 
+## 26.12.9.110 — Hide adult IPTV categories
+
+- Enable Hide adult categories in Settings → IPTV to hide adult groups from the channel list and player. The option is off by default and can be changed without reloading playlists.
+
 ## 26.12.9.109 — New Android package ID
 
 - Android installs Twinbox as a separate app under `net.yukh.twinbox`. To keep your settings, create an encrypted backup in the old app, install the new APK manually, then restore the backup in the new app.
