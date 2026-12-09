@@ -1,5 +1,9 @@
 # Twinbox 更新日志
 
+[English](CHANGELOG.md) · [Русский](CHANGELOG.ru.md) · **简体中文**
+
+[项目说明](README.zh.md)
+
 ## 26.12.9.109 — 新的 Android 软件包标识符
 
 - Android 会将使用 `net.yukh.twinbox` 的 Twinbox 作为独立应用安装。若要迁移设置，请先在旧版中创建加密备份，再手动安装新的 APK，最后在新版中恢复备份。

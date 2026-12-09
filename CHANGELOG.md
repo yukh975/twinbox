@@ -1,5 +1,9 @@
 # Twinbox release notes
 
+**English** · [Русский](CHANGELOG.ru.md) · [简体中文](CHANGELOG.zh.md)
+
+[README](README.md)
+
 ## 26.12.9.109 — New Android package ID
 
 - Android installs Twinbox as a separate app under `net.yukh.twinbox`. To keep your settings, create an encrypted backup in the old app, install the new APK manually, then restore the backup in the new app.
