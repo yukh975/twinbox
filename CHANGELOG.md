@@ -1,5 +1,11 @@
 # Twinbox release notes
 
+## 26.12.9.106 — Backup codes on phones and IPTV standby
+
+- After creating a cloud backup on an Android phone, tap Copy code to put all 16 digits on the clipboard without spaces. During entry, the field displays four groups of four digits.
+- On Android TV, live IPTV stops when Android turns off the screen or Twinbox goes into the background. Open the channel again to resume watching.
+- Cloud backups expire 14 days after creation. Restoring a backup does not extend its lifetime.
+
 ## 26.12.9.105 — Shared video scaling and backup restore fixes
 
 - Choose Fit, Stretch or Original size during playback or in Settings. The mode is saved and applies to both IPTV and SMB. Fit keeps the whole frame visible and leaves a safe margin on TVs that crop the edges.
