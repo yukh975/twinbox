@@ -1,0 +1,1 @@
+Twinbox now installs as a separate app under net.yukh.twinbox. Create an encrypted backup in the older app and restore it in the new app to transfer your settings.

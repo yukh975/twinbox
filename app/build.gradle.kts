@@ -23,7 +23,7 @@ android {
 
     defaultConfig {
         buildConfigField("boolean", "FDROID", fdroidBuild.toString())
-        applicationId = "net.yukh.shara"
+        applicationId = "net.yukh.twinbox"
         minSdk = 26
         targetSdk = 35
         // Версионирование: ГГ.ММ.ДД.N — дата сборки без лидирующих нулей
