@@ -1,5 +1,10 @@
 # Twinbox release notes
 
+## 26.12.9.104 — Menus for smaller TVs and recently watched channels
+
+- Twinbox menus adapt to the available TV screen width. Percentage-based margins keep controls away from the edges, and buttons and remote hints wrap when space is tight.
+- The home screen shows up to ten recently watched IPTV channels below favorites, newest first. Adult channels are excluded.
+
 ## 26.12.8.103 — Cleaner home screen
 
 - Removed the Last watched line from the home screen. Recently watched channels are still available in IPTV → Recent.
