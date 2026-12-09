@@ -16,6 +16,13 @@ for the built-in updater are distributed through GitHub Releases.
 - Use **Open link** to play HTTP and HTTPS media links, HLS, or RTSP over TCP. [See network playback instructions.](https://twinbox.yukh.net/docs/#network-media)
 - Remote-first UI: OK / arrows / CH± / BACK.
 
+## Development scope
+
+To keep Twinbox lightweight, the feature set is fixed. Development is
+limited to fixing bugs in existing features.
+
+[Report a bug on GitHub](https://github.com/yukh975/twinbox/issues/new).
+
 ## Install
 
 New builds use the Android package ID `net.yukh.twinbox`. Android installs
