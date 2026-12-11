@@ -4,6 +4,12 @@
 
 [README](README.md)
 
+## 26.12.11.111 — Focus and SMB folder restoration
+
+- The update screen focuses Download and update when opened and when returning to it.
+- Moving down from About on the home screen selects the leftmost card in the first available favorites or recent channels row.
+- SMB remembers the last folder separately for each share. Returning through parent folders no longer overwrites the saved location.
+
 ## 26.12.9.110 — Hide adult IPTV categories
 
 - Enable Hide adult categories in Settings → IPTV to hide adult groups from the channel list and player. The option is off by default and can be changed without reloading playlists.
