@@ -4,6 +4,12 @@
 
 [README](README.md)
 
+## 26.12.11.115 — Consistent SMB player controls and manual subtitles
+
+- File playback controls use matching icon buttons in a single row. On narrow screens, the row scrolls horizontally instead of wrapping.
+- When a file contains multiple audio tracks, use the audio button next to subtitles to cycle through them. The caption shows the selected track.
+- Subtitles are off whenever a video is opened. Use the subtitle button to cycle through available tracks and turn them off again.
+
 ## 26.12.11.114 — More reliable buffering for HD and 4K IPTV
 
 - The IPTV buffer now adapts to available application memory instead of stopping at a fixed 16–32 MiB limit. High-bitrate channels can accumulate a larger reserve while playback still starts with a small initial buffer.
