@@ -4,6 +4,11 @@
 
 [README](README.md)
 
+## 26.12.11.113 — Live IPTV startup and player favorites
+
+- HLS channels start at the live position recommended by the stream. Selecting a large buffer no longer forces playback into older segments.
+- Add or remove the current IPTV channel from favorites directly in the player: use the button on TV or the star on a phone.
+
 ## 26.12.11.112 — Faster IPTV startup
 
 - IPTV starts with a small initial buffer instead of waiting for the entire selected reserve. After an interruption, playback resumes after buffering up to five seconds.
