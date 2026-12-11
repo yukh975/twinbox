@@ -26,7 +26,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -43,11 +45,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -56,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import net.yukh.twinbox.R
 import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.favoriteFolders
@@ -66,6 +77,7 @@ import net.yukh.twinbox.iptv.M3u
 import net.yukh.twinbox.iptv.TvChannel
 import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.isTvDevice
+import net.yukh.twinbox.ui.common.requestWhenReady
 import net.yukh.twinbox.ui.common.tvAutoFocus
 import net.yukh.twinbox.ui.iptv.FAVORITE_CHANNELS
 import net.yukh.twinbox.ui.iptv.RECENT_CHANNELS
@@ -102,6 +114,26 @@ fun HomeScreen(
     val sync by repo.sync.collectAsState()
     val tv = isTvDevice()
     var lastTile by rememberSaveable { mutableStateOf(0) }
+    val favorites = remember(st.favorites, st.shares) { st.favoriteFolders() }
+    val favChannels = remember(channels, st.favoriteChannels) {
+        channelsInGroup(channels, FAVORITE_CHANNELS, st.favoriteChannels, emptyList())
+    }
+    val recentChannels = remember(channels, st.recentChannels) {
+        channelsInGroup(channels, RECENT_CHANNELS, emptyList(), st.recentChannels)
+            .distinctBy { it.id }
+            .take(10)
+    }
+    val favoriteFoldersState = rememberLazyListState()
+    val favoriteChannelsState = rememberLazyListState()
+    val recentChannelsState = rememberLazyListState()
+    val firstShelf = when {
+        favorites.isNotEmpty() -> favoriteFoldersState
+        favChannels.isNotEmpty() -> favoriteChannelsState
+        recentChannels.isNotEmpty() -> recentChannelsState
+        else -> null
+    }
+    val firstCard = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
 
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Bg).windowInsetsPadding(WindowInsets.safeDrawing),
@@ -205,7 +237,18 @@ fun HomeScreen(
                 Icons.Filled.Info,
                 stringResource(R.string.about_app_subtitle),
                 autoFocus = tv && lastTile == 4,
-                modifier = tileMod,
+                modifier = if (firstShelf != null) tileMod.onPreviewKeyEvent { event ->
+                    if (event.key != Key.DirectionDown || event.type != KeyEventType.KeyDown) {
+                        return@onPreviewKeyEvent false
+                    }
+                    if (event.nativeKeyEvent.repeatCount == 0) {
+                        scope.launch {
+                            firstShelf.scrollToItem(0)
+                            firstCard.requestWhenReady()
+                        }
+                    }
+                    true
+                } else tileMod,
                 onClick = { lastTile = 4; onAbout() },
             )
         }
@@ -224,31 +267,30 @@ fun HomeScreen(
             }
         }
 
-        val favorites = remember(st.favorites, st.shares) { st.favoriteFolders() }
         if (favorites.isNotEmpty()) {
             Spacer(Modifier.height(30.dp))
             Text(appText(R.string.favorites), fontSize = 22.sp, color = TextMain)
             Spacer(Modifier.height(10.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(favorites, key = { (s, path) -> favoriteKey(s.id, path) }) { (s, path) ->
-                    FavoriteShareCard(s, path) { onOpenShare(s.id, path) }
+            LazyRow(state = favoriteFoldersState, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                itemsIndexed(favorites, key = { _, (s, path) -> favoriteKey(s.id, path) }) { index, (s, path) ->
+                    val modifier = if (index == 0 && firstShelf === favoriteFoldersState) {
+                        Modifier.focusRequester(firstCard)
+                    } else Modifier
+                    FavoriteShareCard(s, path, modifier) { onOpenShare(s.id, path) }
                 }
             }
         }
-        val favChannels = remember(channels, st.favoriteChannels) {
-            channelsInGroup(channels, FAVORITE_CHANNELS, st.favoriteChannels, emptyList())
-        }
-        ChannelShelf(appText(R.string.favorite_channels), favChannels, epg) { channel ->
+        ChannelShelf(
+            appText(R.string.favorite_channels), favChannels, epg, favoriteChannelsState,
+            firstCard.takeIf { firstShelf === favoriteChannelsState },
+        ) { channel ->
             repo.setChannelGroup(FAVORITE_CHANNELS)
             onPlayChannel(channel)
         }
-
-        val recentChannels = remember(channels, st.recentChannels) {
-            channelsInGroup(channels, RECENT_CHANNELS, emptyList(), st.recentChannels)
-                .distinctBy { it.id }
-                .take(10)
-        }
-        ChannelShelf(appText(R.string.recently_watched_channels), recentChannels, epg) { channel ->
+        ChannelShelf(
+            appText(R.string.recently_watched_channels), recentChannels, epg, recentChannelsState,
+            firstCard.takeIf { firstShelf === recentChannelsState },
+        ) { channel ->
             // Keep channel switching in a stable group, as in the IPTV Recent category.
             repo.setChannelGroup(channel.group)
             onPlayChannel(channel)
@@ -262,15 +304,18 @@ private fun ChannelShelf(
     title: String,
     channels: List<TvChannel>,
     epg: Epg,
+    listState: LazyListState,
+    firstCard: FocusRequester?,
     onPlay: (TvChannel) -> Unit,
 ) {
     if (channels.isEmpty()) return
     Spacer(Modifier.height(36.dp))
     Text(title, fontSize = 22.sp, color = TextMain)
     Spacer(Modifier.height(10.dp))
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(channels, key = { it.id }) { ch ->
-            ChannelCard(ch, epg.now(M3u.epgKeys(ch))?.title.orEmpty()) { onPlay(ch) }
+    LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        itemsIndexed(channels, key = { _, ch -> ch.id }) { index, ch ->
+            val modifier = if (index == 0 && firstCard != null) Modifier.focusRequester(firstCard) else Modifier
+            ChannelCard(ch, epg.now(M3u.epgKeys(ch))?.title.orEmpty(), modifier) { onPlay(ch) }
         }
     }
 }
@@ -310,10 +355,10 @@ private fun Tile(
 }
 
 @Composable
-private fun FavoriteShareCard(s: net.yukh.twinbox.data.Share, path: String, onClick: () -> Unit) {
+private fun FavoriteShareCard(s: net.yukh.twinbox.data.Share, path: String, modifier: Modifier, onClick: () -> Unit) {
     val tv = isTvDevice()
     Column(
-        Modifier
+        modifier
             .width(196.dp)
             .buttonSurface()
             .clickable(onClick = onClick)
@@ -327,10 +372,10 @@ private fun FavoriteShareCard(s: net.yukh.twinbox.data.Share, path: String, onCl
 }
 
 @Composable
-private fun ChannelCard(ch: TvChannel, now: String, onClick: () -> Unit) {
+private fun ChannelCard(ch: TvChannel, now: String, modifier: Modifier, onClick: () -> Unit) {
     val tv = isTvDevice()
     Column(
-        Modifier
+        modifier
             .width(190.dp)
             .buttonSurface()
             .clickable(onClick = onClick)

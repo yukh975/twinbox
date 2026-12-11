@@ -121,6 +121,7 @@
     <string name="installed_version_1_s_updates_are">Installed version: %1$s. Updates are from GitHub (%2$s).</string>
     <string name="installer_error">Installer error</string>
     <string name="installing">Installing…</string>
+    <string name="hide_adult_categories">Hide adult categories</string>
     <string name="iptv_buffer">IPTV buffer</string>
     <string name="kb">KB</string>
     <string name="keyboard">keyboard</string>

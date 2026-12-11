@@ -7,7 +7,7 @@
 A lightweight IPTV, SMB and DLNA media player for Android TV and Android phones.
 
 The Android app and cloud backup server are open source under [Apache 2.0](LICENSE).
-This public source includes Twinbox 26.12.9.109. Signed releases
+This public source includes Twinbox 26.12.11.116. Signed releases
 for the built-in updater are distributed through GitHub Releases.
 
 - IPTV: add a playlist URL (M3U / Xtream / provider `get.php` links), groups,

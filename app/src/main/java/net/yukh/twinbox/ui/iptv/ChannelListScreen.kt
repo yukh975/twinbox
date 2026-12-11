@@ -63,6 +63,8 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.iptv.TvChannel
+import net.yukh.twinbox.iptv.isAdult
+import net.yukh.twinbox.iptv.isAdultGroup
 import net.yukh.twinbox.iptv.hhmm
 import net.yukh.twinbox.ui.common.EmptyState
 import net.yukh.twinbox.ui.common.FocusRow
@@ -95,12 +97,6 @@ fun channelGroupLabel(group: String): String = when (group) {
 private const val OK_IDLE = 0
 private const val OK_DOWN = 1
 private const val OK_HELD = 2
-
-private val adultGroup = Regex("18\\+|взросл|xxx|adult", RegexOption.IGNORE_CASE)
-
-private fun String.isAdultGroup() = adultGroup.containsMatchIn(this)
-
-fun TvChannel.isAdult() = group.isAdultGroup()
 
 fun channelsInGroup(channels: List<TvChannel>, group: String, favorites: List<String>, recent: List<String>): List<TvChannel> =
     when (group) {

@@ -3,6 +3,7 @@ package net.yukh.twinbox.ui.player
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
 import net.yukh.twinbox.ui.common.buttonSurface
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -38,6 +39,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -47,6 +50,9 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -121,8 +127,10 @@ fun PhonePlayerChrome(
     onPrevChannel: () -> Unit = {},
     onNextChannel: () -> Unit = {},
     onChannelList: () -> Unit = {},
+    favorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
     onViewMode: () -> Unit,
-    onPickTrack: (TrackChoice) -> Unit = {},
+    onPickTrack: (TrackChoice?) -> Unit = {},
 ) {
     BoxWithConstraints(
         Modifier
@@ -169,6 +177,13 @@ fun PhonePlayerChrome(
                     if (quality.isNotBlank()) {
                         Text(quality, fontSize = 11.sp, color = Accent)
                     }
+                }
+                if (isLive && onToggleFavorite != null) {
+                    PhoneIconButton(
+                        if (favorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        appText(if (favorite) R.string.remove_from_favorites else R.string.add_to_favorites),
+                        onToggleFavorite,
+                    )
                 }
                 PhoneIconButton(Icons.Filled.Settings, appText(R.string.video_view_mode), onViewMode)
             }
@@ -348,7 +363,7 @@ fun FileControls(
     onPlayPause: () -> Unit,
     onStop: () -> Unit,
     onForward: () -> Unit,
-    onPickTrack: (TrackChoice) -> Unit,
+    onPickTrack: (TrackChoice?) -> Unit,
     onViewMode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -369,10 +384,10 @@ fun FileControls(
         }
         if (!menu) return@Column
         Spacer(Modifier.height(14.dp))
-        FlowRow(
-            Modifier.fillMaxWidth(),
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top,
         ) {
             if (onPreviousFile != null) ControlButton(Icons.Filled.SkipPrevious, appText(R.string.previous), onPreviousFile)
             ControlButton(Icons.Filled.FastRewind, appText(R.string.back_164), onRewind)
@@ -385,8 +400,20 @@ fun FileControls(
             ControlButton(Icons.Filled.Stop, appText(R.string.stop), onStop)
             ControlButton(Icons.Filled.FastForward, appText(R.string.forward), onForward)
             if (onNextFile != null) ControlButton(Icons.Filled.SkipNext, appText(R.string.next), onNextFile)
-            PillButton(appText(R.string.video_view_mode), onViewMode)
-            TrackSwitchBar(tracks, currentAudio, currentSubs, null, onPickTrack, Modifier.padding(top = 6.dp))
+            ControlButton(Icons.Filled.AspectRatio, appText(R.string.video_view_mode), onViewMode)
+            val audio = tracks.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+            val subs = tracks.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT }
+            if (audio.size > 1) {
+                ControlButton(Icons.Filled.Audiotrack,
+                    appText(R.string.audio) + (audio.getOrNull(currentAudio)?.short ?: "−"),
+                    { onPickTrack(audio[(currentAudio + 1) % audio.size]) })
+            }
+            if (subs.isNotEmpty()) {
+                val label = subs.getOrNull(currentSubs)?.short
+                ControlButton(Icons.Filled.Subtitles,
+                    if (label == null) appText(R.string.subtitles_off) else appText(R.string.subtitles_1_s, label),
+                    { onPickTrack(subs.getOrNull(currentSubs + 1)) })
+            }
         }
     }
 }
@@ -395,7 +422,7 @@ fun FileControls(
 private fun ControlButton(icon: ImageVector, caption: String, onClick: () -> Unit, focusRequester: FocusRequester? = null) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
                 .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
@@ -406,7 +433,7 @@ private fun ControlButton(icon: ImageVector, caption: String, onClick: () -> Uni
         ) {
             Icon(icon, caption, tint = TextMain, modifier = Modifier.size(23.dp))
         }
-        Text(caption, fontSize = 12.sp, color = if (focused) TextMain else TextDim, modifier = Modifier.padding(top = 4.dp))
+        Text(caption, fontSize = 12.sp, minLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = if (focused) TextMain else TextDim, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
     }
 }
 
@@ -424,7 +451,7 @@ fun TrackSwitchBar(
     currentAudio: Int,
     currentSubs: Int,
     focusRequester: FocusRequester?,
-    onPick: (TrackChoice) -> Unit,
+    onPick: (TrackChoice?) -> Unit,
     modifier: Modifier = Modifier,
     subtitles: Boolean = true,
 ) {
@@ -441,9 +468,9 @@ fun TrackSwitchBar(
             }, focusRequester = focusRequester)
         }
         if (subtitles && subs.isNotEmpty()) {
-            val label = subs.getOrNull(currentSubs % subs.size)?.short
+            val label = subs.getOrNull(currentSubs)?.short
             PillButton(if (label == null) appText(R.string.subtitles_off) else appText(R.string.subtitles_1_s, label), onClick = {
-                onPick(subs[(currentSubs + 1) % subs.size])
+                onPick(subs.getOrNull(currentSubs + 1))
             }, focusRequester = if (audio.size > 1) null else focusRequester)
         }
     }

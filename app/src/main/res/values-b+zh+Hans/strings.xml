@@ -120,6 +120,7 @@
     <string name="installed_version_1_s_updates_are">已安装版本：%1$s。更新来自 GitHub（%2$s）。</string>
     <string name="installer_error">安装程序出错</string>
     <string name="installing">正在安装…</string>
+    <string name="hide_adult_categories">隐藏成人分类</string>
     <string name="iptv_buffer">IPTV 缓冲区</string>
     <string name="kb">KB</string>
     <string name="keyboard">键盘</string>

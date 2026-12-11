@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +22,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,6 +44,7 @@ import net.yukh.twinbox.ui.common.ScreenScaffold
 import net.yukh.twinbox.ui.common.isTvDevice
 import net.yukh.twinbox.ui.common.screenContentPad
 import net.yukh.twinbox.ui.theme.Accent
+import net.yukh.twinbox.ui.theme.Bg
 import net.yukh.twinbox.ui.theme.Live
 import net.yukh.twinbox.ui.theme.TextDim
 import net.yukh.twinbox.ui.theme.TextMain
@@ -114,6 +122,13 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
 
             item {
                 SettingsRow(appText(R.string.iptv_buffer), appText(R.string.label_1_s_s, state.iptvBufferSeconds())) { nav.navigate(Routes.IPTV_BUFFER) }
+            }
+
+            item {
+                SettingsRow(
+                    appText(R.string.hide_adult_categories),
+                    checked = state.hideAdultCategories,
+                ) { repo.setHideAdultCategories(!state.hideAdultCategories) }
             }
 
             item { SectionTitle(appText(R.string.smb_shares)) }
@@ -200,12 +215,27 @@ internal fun SettingsRow(
     error: Boolean = false,
     busy: Boolean = false,
     focusRequester: FocusRequester? = null,
+    checked: Boolean? = null,
     onClick: () -> Unit,
 ) {
     val tv = isTvDevice()
-    FocusRow(onClick = onClick, focusRequester = focusRequester, padding = PaddingValues(horizontal = 18.dp, vertical = 9.dp)) { focused ->
+    val modifier = if (checked == null) Modifier else Modifier.semantics {
+        role = Role.Checkbox
+        toggleableState = ToggleableState(checked)
+    }
+    FocusRow(
+        onClick = onClick,
+        modifier = modifier,
+        focusRequester = focusRequester,
+        padding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
+    ) { focused ->
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 17.sp, color = if (focused) Accent else TextMain, maxLines = if (tv) 1 else Int.MAX_VALUE)
+            Text(
+                title,
+                fontSize = 17.sp,
+                color = if (focused) Accent else TextMain,
+                maxLines = if (tv && checked == null) 1 else Int.MAX_VALUE,
+            )
             if (subtitle.isNotBlank()) {
                 Text(
                     subtitle,
@@ -220,5 +250,13 @@ internal fun SettingsRow(
             }
         }
         if (trailing.isNotBlank()) Text(trailing, fontSize = 13.sp, color = TextDim)
+        if (checked != null) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = null,
+                modifier = Modifier.padding(start = 12.dp),
+                colors = CheckboxDefaults.colors(checkedColor = Accent, uncheckedColor = TextDim, checkmarkColor = Bg),
+            )
+        }
     }
 }

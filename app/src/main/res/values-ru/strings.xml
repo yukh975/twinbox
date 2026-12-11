@@ -120,6 +120,7 @@
     <string name="installed_version_1_s_updates_are">Установлена %1$s. Обновления — с GitHub (%2$s).</string>
     <string name="installer_error">Ошибка установщика</string>
     <string name="installing">Устанавливаю…</string>
+    <string name="hide_adult_categories">Скрывать категории для взрослых</string>
     <string name="iptv_buffer">Буфер IPTV</string>
     <string name="kb">КБ</string>
     <string name="keyboard">клавиатура</string>
@@ -294,7 +295,7 @@
         <item quantity="many">%d избранных папок</item>
         <item quantity="other">%d избранной папки</item>
     </plurals>
-    <string name="video_view_mode">Масштаб видео</string>
+    <string name="video_view_mode">Масштаб</string>
     <string name="video_view_fit">Вписать</string>
     <string name="video_view_stretch">Растянуть</string>
     <string name="video_view_original">Исходный размер</string>

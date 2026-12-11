@@ -7,7 +7,7 @@
 适用于 Android TV 和安卓手机的轻量级 IPTV、SMB 和 DLNA 播放器。
 
 安卓应用和云备份服务的源代码均采用 [Apache 2.0](LICENSE) 许可证。
-此仓库包含 Twinbox 26.12.9.109 的源代码。内置更新功能使用的已签名 APK
+此仓库包含 Twinbox 26.12.11.116 的源代码。内置更新功能使用的已签名 APK
 通过 GitHub Releases 发布。
 
 - IPTV：通过 M3U、Xtream 或服务提供商的 `get.php` 链接添加播放列表。

@@ -17,7 +17,7 @@ class TwinboxApp : Application() {
         appResources = resources
         // jcifs-ng ищем под нашим класслоадером, без глобальных свойств
         System.setProperty("java.protocol.handler.pkgs", "jcifs")
-        repo = AppRepo(this)
+        repo = AppRepo(this, appScope)
     }
 
     /** Фоновое обновление плейлистов/EPG (будильник раз в 6 часов, см. PlaylistLoader.scheduleReload). */

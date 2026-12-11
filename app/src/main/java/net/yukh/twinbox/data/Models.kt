@@ -24,12 +24,14 @@ data class AppState(
     val lastChannelKey: String? = null,
     val lastShareId: String? = null,
     val lastPath: String = "",
+    val smbFolderPaths: Map<String, String> = emptyMap(),
     val favoriteFolderPaths: Map<String, String> = emptyMap(),
     /** проверять обновления на GitHub при запуске */
     val autoUpdate: Boolean = true,
     val autoNext: Boolean = false,
     val bufferSec: Int = 5,
     val iptvBufferSec: Int? = null,
+    val hideAdultCategories: Boolean = false,
     val videoViewMode: VideoViewMode = VideoViewMode.FIT,
     /** избранные каналы — по имени: id канала зависит от позиции в плейлисте */
     val favoriteChannels: List<String> = emptyList(),
@@ -102,11 +104,13 @@ fun favoriteKey(shareId: String, path: String): String = if (path.isBlank()) sha
 fun String.isInFolder(folder: String): Boolean =
     folder.isEmpty() || this == folder || startsWith("$folder/")
 
-fun AppState.favoriteStartPath(shareId: String, folder: String): String {
-    val saved = favoriteFolderPaths[favoriteKey(shareId, folder)]
-        ?: lastPath.takeIf { lastShareId == shareId }
-    return saved?.takeIf { it.isInFolder(folder) } ?: folder
-}
+fun AppState.smbStartPath(shareId: String): String =
+    smbFolderPaths[shareId] ?: lastPath.takeIf { lastShareId == shareId }.orEmpty()
+
+fun AppState.favoriteStartPath(shareId: String, folder: String): String =
+    favoriteFolderPaths[favoriteKey(shareId, folder)]?.takeIf { it.isInFolder(folder) }
+        ?: smbStartPath(shareId).takeIf { it.isInFolder(folder) }
+        ?: folder
 
 fun AppState.favoriteFolders(): List<Pair<Share, String>> = favorites.mapNotNull { key ->
     shares.firstOrNull { it.id == key.substringBefore('|') }?.let { it to key.substringAfter('|', "") }

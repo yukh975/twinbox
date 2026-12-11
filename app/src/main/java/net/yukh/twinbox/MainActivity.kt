@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.yukh.twinbox.data.favoriteStartPath
+import net.yukh.twinbox.data.smbStartPath
 import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.IPTV_BUFFER_OPTIONS
 import net.yukh.twinbox.data.SMB_BUFFER_OPTIONS
@@ -324,11 +325,8 @@ fun AppNavHost(
             val favoriteRoot = folder.takeIf { source == "favorite" }
             val startPath = remember(entry) {
                 val state = repo.state.value
-                when {
-                    favoriteRoot != null -> state.favoriteStartPath(shareId, favoriteRoot)
-                    state.lastShareId == shareId -> state.lastPath
-                    else -> ""
-                }
+                if (favoriteRoot != null) state.favoriteStartPath(shareId, favoriteRoot)
+                else state.smbStartPath(shareId)
             }
             SmbBrowserScreen(
                 repo, shareId, startPath, favoriteRoot,

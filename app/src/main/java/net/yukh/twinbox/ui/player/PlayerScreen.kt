@@ -2,6 +2,7 @@ package net.yukh.twinbox.ui.player
 
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
+import android.util.Log
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -84,7 +85,7 @@ import net.yukh.twinbox.ui.common.tvSafeAreaPadding
 import net.yukh.twinbox.ui.common.requestWhenReady
 import net.yukh.twinbox.ui.iptv.ALL_CHANNELS
 import net.yukh.twinbox.ui.iptv.channelsInGroup
-import net.yukh.twinbox.ui.iptv.isAdult
+import net.yukh.twinbox.iptv.isAdult
 import net.yukh.twinbox.ui.settings.VideoViewModeScreen
 import net.yukh.twinbox.ui.theme.Accent
 import net.yukh.twinbox.ui.theme.TextMain
@@ -136,7 +137,7 @@ fun PlayerScreen(
     var quality by remember { mutableStateOf("") }
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
     var currentAudio by remember { mutableIntStateOf(0) }
-    var currentSubs by remember { mutableIntStateOf(0) }
+    var currentSubs by remember { mutableIntStateOf(-1) }
 
     val resumeAt = remember(shareId, smbPath) { repo.resumePosition(shareId, smbPath) }
     var startChoice by remember(shareId, smbPath) { mutableStateOf(shareId != null && resumeAt > 0) }
@@ -162,9 +163,14 @@ fun PlayerScreen(
         }
     }
     val buffer = bufferSec * 1000
+    val iptvLoad = remember {
+        if (isTv) {
+            val runtime = Runtime.getRuntime()
+            iptvLoadControl(bufferSec, iptvMemoryBudget(runtime.maxMemory(), runtime.totalMemory() - runtime.freeMemory()))
+        } else null
+    }
     val exo = remember {
-        // Оценка скорости по умолчанию занижена: эфир стартовал в SD и выше не поднимался.
-        // Начинаем с лучшего качества и снижаем, только если сеть не тянет.
+        // IPTV uses the shared measured bandwidth estimate across channel switches.
         // Размер экрана поток не ограничивает: ТВ с 4K-панелью сообщает Android режим 1920×1080.
         val selector = DefaultTrackSelector(
             context,
@@ -177,9 +183,12 @@ fun PlayerScreen(
         ).apply { setParameters(buildUponParameters().clearViewportSizeConstraints()) }
         ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
             .setTrackSelector(selector)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(context).setInitialBitrateEstimate(100_000_000L).build())
+            .setBandwidthMeter(
+                if (isTv) DefaultBandwidthMeter.getSingletonInstance(context)
+                else DefaultBandwidthMeter.Builder(context).setInitialBitrateEstimate(100_000_000L).build(),
+            )
             .setLoadControl(
-                DefaultLoadControl.Builder()
+                iptvLoad ?: DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
                         if (networkMedia != null) 5_000 else DefaultLoadControl.DEFAULT_MIN_BUFFER_MS.coerceAtLeast(buffer),
                         if (networkMedia != null) 12_000 else DefaultLoadControl.DEFAULT_MAX_BUFFER_MS.coerceAtLeast(buffer * 2),
@@ -251,18 +260,17 @@ fun PlayerScreen(
         val uri = Uri.parse(url).normalizeScheme()
         val path = uri.path.orEmpty()
         val hls = path.endsWith(".m3u8", true) || networkMedia?.mimeType in NetworkMedia.hlsMimeTypes
-        val media = MediaItem.Builder().setUri(uri).apply {
-            if (isTv && hls && bufferSec > 5) {
-                // Media3 ограничивает стартовый запас половиной отставания от эфира.
-                setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(buffer * 2L).build())
-            }
-        }.build()
+        // The buffer reserve must not move HLS playback into old live segments.
+        // Let the stream's live window and hold-back determine the starting point.
+        val media = MediaItem.fromUri(uri)
         runCatching {
             val source = when {
                 uri.scheme.equals("rtsp", true) -> RtspMediaSource.Factory()
                     .setForceUseRtpTcp(true)
                     .createMediaSource(media)
-                hls -> HlsMediaSource.Factory(ds).createMediaSource(media)
+                hls -> HlsMediaSource.Factory(ds).createMediaSource(media).let { source ->
+                    if (isTv) IptvLiveMediaSource(source, bufferSec) else source
+                }
                 else -> ProgressiveMediaSource.Factory(ds).createMediaSource(media)
             }
             exo.setMediaSource(source)
@@ -278,7 +286,10 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         if (share != null) repo.lastPlayed = resumeKey(shareId, smbPath)
-        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, isTv).build()
+        currentSubs = -1
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         playCurrent()
     }
 
@@ -314,6 +325,12 @@ fun PlayerScreen(
                 quality = streamQuality(exo)
             }
             override fun onPlaybackStateChanged(state: Int) {
+                if (isTv) {
+                    val format = exo.videoFormat
+                    Log.i("TwinboxPlayback", "state=$state bufferedMs=${exo.totalBufferedDuration} " +
+                        "allocatedBytes=${iptvLoad?.allocator?.totalBytesAllocated} " +
+                        "video=${format?.width}x${format?.height} bitrate=${format?.bitrate}")
+                }
                 if (state == Player.STATE_READY) {
                     started = true
                     reconnects = 0
@@ -440,8 +457,8 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         if (!isTv) return@LaunchedEffect
-        // Даём время набрать выбранный запас, прежде чем пропускать канал.
-        delay(10_000L + bufferSec * 1_500L)
+        // Startup no longer waits for the entire selected reserve.
+        delay(20_000L)
         if (!stoppedForStandby && !started && error.isBlank()) unavailable = true
     }
 
@@ -494,7 +511,14 @@ fun PlayerScreen(
         pendingSkip = null
     }
 
-    fun pickTrack(t: TrackChoice) {
+    fun pickTrack(t: TrackChoice?) {
+        if (t == null) {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            currentSubs = -1
+            return
+        }
         applyTrack(exo, t)
         if (t.type == C.TRACK_TYPE_AUDIO) currentAudio = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }.indexOf(t).coerceAtLeast(0)
         if (t.type == C.TRACK_TYPE_TEXT) currentSubs = tracks.filter { it.type == C.TRACK_TYPE_TEXT }.indexOf(t).coerceAtLeast(0)
@@ -701,6 +725,12 @@ fun PlayerScreen(
                     { viewModesOpen = true },
                     focusRequester = viewModeFocus,
                 )
+                channel?.let { current ->
+                    PillButton(
+                        appText(if (current.name in state.favoriteChannels) R.string.remove_from_favorites else R.string.add_to_favorites),
+                        { repo.toggleFavoriteChannel(current.name) },
+                    )
+                }
                 if (audioCount > 1) {
                     TrackSwitchBar(tracks, currentAudio, currentSubs, null, ::pickTrack, subtitles = false)
                 }
@@ -775,6 +805,8 @@ fun PlayerScreen(
                     onPrevChannel = { switchChannel(-1) },
                     onNextChannel = { switchChannel(+1) },
                     onChannelList = { listOpen = true },
+                    favorite = channel?.name in state.favoriteChannels,
+                    onToggleFavorite = channel?.let { current -> { repo.toggleFavoriteChannel(current.name) } },
                     onViewMode = { viewModesOpen = true },
                     onPickTrack = ::pickTrack,
                 )
@@ -866,6 +898,7 @@ data class TrackChoice(
 private fun applyTrack(exo: ExoPlayer, choice: TrackChoice) {
     exo.trackSelectionParameters = exo.trackSelectionParameters
         .buildUpon()
+        .setTrackTypeDisabled(choice.type, false)
         .setOverrideForType(
             androidx.media3.common.TrackSelectionOverride(choice.group, listOf(choice.index)),
         )

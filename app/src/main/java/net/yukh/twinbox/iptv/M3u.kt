@@ -17,6 +17,12 @@ data class TvChannel(
     val playlistId: String = "",
 )
 
+private val adultGroup = Regex("18\\+|взросл|xxx|adult", RegexOption.IGNORE_CASE)
+
+internal fun String.isAdultGroup() = adultGroup.containsMatchIn(this)
+
+internal fun TvChannel.isAdult() = group.isAdultGroup()
+
 data class ParseResult(
     val channels: List<TvChannel>,
     /** x-tvg-url / url-tvg — удалённый XMLTV */

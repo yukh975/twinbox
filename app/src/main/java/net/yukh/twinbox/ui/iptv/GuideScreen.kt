@@ -68,6 +68,7 @@ import net.yukh.twinbox.iptv.Epg
 import net.yukh.twinbox.iptv.M3u
 import net.yukh.twinbox.iptv.Program
 import net.yukh.twinbox.iptv.TvChannel
+import net.yukh.twinbox.iptv.isAdult
 import net.yukh.twinbox.iptv.hhmm
 import net.yukh.twinbox.ui.common.EmptyState
 import net.yukh.twinbox.ui.common.HintBar

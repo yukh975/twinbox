@@ -6,11 +6,17 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,6 +27,7 @@ import net.yukh.twinbox.iptv.M3u
 import net.yukh.twinbox.iptv.PlaylistLink
 import net.yukh.twinbox.iptv.PlaylistLoader
 import net.yukh.twinbox.iptv.TvChannel
+import net.yukh.twinbox.iptv.isAdult
 import net.yukh.twinbox.smb.SmbMediaCache
 import java.io.File
 import java.net.NoRouteToHostException
@@ -34,14 +41,19 @@ import java.util.Locale
  * Единая точка данных приложения: плейлисты → каналы, EPG, шары SMB.
  * В памяти держим разобранные каналы и программу передач, на диск — настройки и кэш.
  */
-class AppRepo(private val context: Context) {
+class AppRepo(private val context: Context, appScope: CoroutineScope) {
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val prefs = PrefsStore(context)
     private val _state = MutableStateFlow(prefs.load())
     val state: StateFlow<AppState> = _state.asStateFlow()
 
     private val _channels = MutableStateFlow<List<TvChannel>>(emptyList())
-    val channels: StateFlow<List<TvChannel>> = _channels.asStateFlow()
+    val channels: StateFlow<List<TvChannel>> = combine(
+        _channels,
+        _state.map { it.hideAdultCategories }.distinctUntilChanged(),
+    ) { channels, hideAdultCategories ->
+        if (hideAdultCategories) channels.filterNot { it.isAdult() } else channels
+    }.stateIn(appScope, SharingStarted.Eagerly, emptyList())
 
     private val _epg = MutableStateFlow(Epg.EMPTY)
     val epg: StateFlow<Epg> = _epg.asStateFlow()
@@ -120,6 +132,8 @@ class AppRepo(private val context: Context) {
     fun setBufferSec(sec: Int) = update { it.copy(bufferSec = sec, iptvBufferSec = it.iptvBufferSeconds()) }
 
     fun setIptvBufferSec(sec: Int) = update { it.copy(iptvBufferSec = sec) }
+
+    fun setHideAdultCategories(hide: Boolean) = update { it.copy(hideAdultCategories = hide) }
 
     fun toggleFavoriteChannel(name: String) = update { st ->
         st.copy(favoriteChannels = if (name in st.favoriteChannels) st.favoriteChannels - name else st.favoriteChannels + name)
@@ -212,6 +226,7 @@ class AppRepo(private val context: Context) {
             favorites = st.favorites.map(::renamedFolder).distinct(),
             favoriteFolderPaths = st.favoriteFolderPaths.mapKeys { (key, _) -> renamedFolder(key) },
             lastShareId = st.lastShareId?.let(::renamed),
+            smbFolderPaths = st.smbFolderPaths.mapKeys { (id, _) -> renamed(id) },
             resume = st.resume.mapKeys { (key, _) -> renamed(key.substringBefore('|')) + "|" + key.substringAfter('|') },
             watched = st.watched.map { key -> renamed(key.substringBefore('|')) + "|" + key.substringAfter('|') }.toSet(),
         )
@@ -236,6 +251,7 @@ class AppRepo(private val context: Context) {
             favorites = st.favorites.filter { it.substringBefore('|') !in gone },
             favoriteFolderPaths = st.favoriteFolderPaths.filterKeys { it.substringBefore('|') !in gone },
             lastShareId = st.lastShareId?.takeUnless { it in gone },
+            smbFolderPaths = st.smbFolderPaths - gone,
             resume = st.resume.filterKeys { it.substringBefore('|') !in gone },
             watched = st.watched.filter { it.substringBefore('|') !in gone }.toSet(),
         )
@@ -258,7 +274,13 @@ class AppRepo(private val context: Context) {
     }
 
     fun removeShare(id: String) = update { st ->
-        st.copy(shares = st.shares.filterNot { it.id == id }, favorites = st.favorites.filterNot { it.substringBefore('|') == id })
+        st.copy(
+            shares = st.shares.filterNot { it.id == id },
+            favorites = st.favorites.filterNot { it.substringBefore('|') == id },
+            favoriteFolderPaths = st.favoriteFolderPaths.filterKeys { it.substringBefore('|') != id },
+            smbFolderPaths = st.smbFolderPaths - id,
+            lastShareId = st.lastShareId?.takeUnless { it == id },
+        )
     }
 
     fun updateShare(share: Share) = update { st ->
@@ -268,12 +290,22 @@ class AppRepo(private val context: Context) {
     fun forgetPath(shareId: String, path: String) = update { st ->
         val key = resumeKey(shareId, path)
         fun gone(k: String) = k == key || k.startsWith("$key/")
-        val lastGone = st.lastShareId == shareId && (st.lastPath == path || st.lastPath.startsWith("$path/"))
+        val parent = path.substringBeforeLast('/', "")
+        val lastGone = st.lastShareId == shareId && st.lastPath.isInFolder(path)
+        val savedFolder = st.smbFolderPaths[shareId]
         st.copy(
             resume = st.resume.filterKeys { !gone(it) },
             watched = st.watched.filterNot(::gone).toSet(),
             favorites = st.favorites.filterNot(::gone),
-            lastPath = if (lastGone) path.substringBeforeLast('/', "") else st.lastPath,
+            lastPath = if (lastGone) parent else st.lastPath,
+            smbFolderPaths = if (savedFolder?.isInFolder(path) == true) {
+                st.smbFolderPaths + (shareId to parent)
+            } else st.smbFolderPaths,
+            favoriteFolderPaths = st.favoriteFolderPaths
+                .filterKeys { !gone(it) }
+                .mapValues { (favorite, folder) ->
+                    if (favorite.substringBefore('|') == shareId && folder.isInFolder(path)) parent else folder
+                },
         )
     }
 
@@ -293,6 +325,7 @@ class AppRepo(private val context: Context) {
             lastChannelKey = channelKey ?: it.lastChannelKey,
             lastShareId = shareId ?: it.lastShareId,
             lastPath = if (shareId != null) path else it.lastPath,
+            smbFolderPaths = if (shareId != null) it.smbFolderPaths + (shareId to path) else it.smbFolderPaths,
         )
     }
 

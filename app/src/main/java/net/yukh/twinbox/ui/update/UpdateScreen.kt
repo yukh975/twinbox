@@ -38,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.yukh.twinbox.BuildConfig
@@ -70,6 +72,7 @@ fun UpdateScreen(
     var apk by remember { mutableStateOf<java.io.File?>(null) }
     val needsRetry by ApkInstaller.needsRetry.collectAsState()
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     val primaryFocus = remember { FocusRequester() }
 
@@ -107,8 +110,12 @@ fun UpdateScreen(
             onDismiss()
         }
     }
-    LaunchedEffect(result is UpdateChecker.Result.Available, apk, needsRetry) {
-        if (result is UpdateChecker.Result.Available) primaryFocus.requestWhenReady()
+    LaunchedEffect(lifecycle, result is UpdateChecker.Result.Available, apk, needsRetry) {
+        if (result is UpdateChecker.Result.Available) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                primaryFocus.requestWhenReady()
+            }
+        }
     }
 
     val pad = screenContentPad()

@@ -125,7 +125,7 @@ private fun BrowserScreen(
     onPlay: (String) -> Unit,
 ) {
     var path by rememberSaveable { mutableStateOf(startPath) }
-    var rememberFavorite by rememberSaveable { mutableStateOf(true) }
+    var rememberFolder by rememberSaveable { mutableStateOf(true) }
     var focusPath by rememberSaveable { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
     var items by remember { mutableStateOf(emptyList<SmbItem>()) }
@@ -148,8 +148,8 @@ private fun BrowserScreen(
     val cancelFocus = remember { FocusRequester() }
     val ok = remember { intArrayOf(OK_IDLE) }
 
-    fun open(to: String, focusAfter: String, rememberFolder: Boolean = true) {
-        rememberFavorite = rememberFolder
+    fun open(to: String, focusAfter: String, saveLocation: Boolean = true) {
+        rememberFolder = saveLocation
         focusPath = focusAfter
         path = to
     }
@@ -160,7 +160,7 @@ private fun BrowserScreen(
             item.isPlayable -> {
                 focusPath = item.path
                 val root = favoriteRoot?.takeIf { path.isInFolder(it) }
-                if (root != null) repo.rememberPosition(null, share.id, path, root)
+                repo.rememberPosition(null, share.id, path, root)
                 onPlay(item.path)
             }
         }
@@ -254,7 +254,7 @@ private fun BrowserScreen(
 
     LaunchedEffect(path, reload) {
         val folder = path
-        val saveFavorite = rememberFavorite
+        val saveLocation = rememberFolder
         val played = repo.lastPlayed.takeIf { it.startsWith(share.id + "|") }?.substringAfter('|')
         if (played != null && played.substringBeforeLast('/', "") == path) focusPath = played
         repo.lastPlayed = ""
@@ -286,8 +286,8 @@ private fun BrowserScreen(
                 if (it is CancellationException) throw it
                 if (cached == null) error = friendlySmbError(it)
             }
-        if (folder == path && error.isBlank()) {
-            val root = favoriteRoot?.takeIf { saveFavorite && folder.isInFolder(it) }
+        if (saveLocation && folder == path && error.isBlank()) {
+            val root = favoriteRoot?.takeIf { folder.isInFolder(it) }
             repo.rememberPosition(null, share.id, folder, root)
         }
         if (cached == null) {
@@ -295,7 +295,7 @@ private fun BrowserScreen(
             focusList()
         }
     }
-    BackHandler(enabled = path.isNotBlank()) { open(parent, path, rememberFolder = false) }
+    BackHandler(enabled = path.isNotBlank()) { open(parent, path, saveLocation = false) }
     BackHandler(enabled = menuItem != null) { closeMenu() }
     BackHandler(enabled = confirm != null) { closeDelete() }
 
