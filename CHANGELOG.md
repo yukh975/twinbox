@@ -4,6 +4,11 @@
 
 [README](README.md)
 
+## 26.12.11.114 — More reliable buffering for HD and 4K IPTV
+
+- The IPTV buffer now adapts to available application memory instead of stopping at a fixed 16–32 MiB limit. High-bitrate channels can accumulate a larger reserve while playback still starts with a small initial buffer.
+- For live HLS streams, the reserve takes the available playlist window into account and leaves a safety margin before expiring segments. The selected duration remains a target limited by stream availability and device memory.
+
 ## 26.12.11.113 — Live IPTV startup and player favorites
 
 - HLS channels start at the live position recommended by the stream. Selecting a large buffer no longer forces playback into older segments.
