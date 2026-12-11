@@ -4,6 +4,11 @@
 
 [README](README.md)
 
+## 26.12.11.112 — Faster IPTV startup
+
+- IPTV starts with a small initial buffer instead of waiting for the entire selected reserve. After an interruption, playback resumes after buffering up to five seconds.
+- The forward buffer respects memory targets of 16 MiB on low-memory devices and 32 MiB on other devices. Adaptive IPTV streams use measured bandwidth across channel switches instead of assuming a 100 Mbit/s connection.
+
 ## 26.12.11.111 — Focus and SMB folder restoration
 
 - The update screen focuses Download and update when opened and when returning to it.
