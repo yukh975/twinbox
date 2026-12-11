@@ -4,6 +4,11 @@
 
 [README](README.md)
 
+## 26.12.11.116 — Stable audio-track button position
+
+- File-player controls have fixed widths and reserved caption space. Switching audio languages no longer moves the audio button sideways.
+- The Russian video scaling label is shortened to a single word meaning Scale.
+
 ## 26.12.11.115 — Consistent SMB player controls and manual subtitles
 
 - File playback controls use matching icon buttons in a single row. On narrow screens, the row scrolls horizontally instead of wrapping.
