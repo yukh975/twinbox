@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -124,12 +125,14 @@ fun PhonePlayerChrome(
     onForward: () -> Unit = {},
     onStop: () -> Unit = {},
     onSeek: (Long) -> Unit = {},
+    onLastChannel: (() -> Unit)?,
     onPrevChannel: () -> Unit = {},
     onNextChannel: () -> Unit = {},
     onChannelList: () -> Unit = {},
     favorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     onViewMode: () -> Unit,
+    onTimer: () -> Unit,
     onPickTrack: (TrackChoice?) -> Unit = {},
 ) {
     BoxWithConstraints(
@@ -137,6 +140,7 @@ fun PhonePlayerChrome(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
+        val showLogo = logoUrl.isNotBlank() && maxWidth >= 400.dp
         val headerTextHeight = maxHeight * 0.45f
         // Пустое место по центру — как в Kodi: тап скрывает OSD, кнопки сверху/снизу ловят клики сами.
         Box(
@@ -155,7 +159,7 @@ fun PhonePlayerChrome(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PhoneIconButton(Icons.AutoMirrored.Filled.ArrowBack, appText(R.string.back_164), onBack)
                 Spacer(Modifier.width(10.dp))
-                if (logoUrl.isNotBlank()) {
+                if (showLogo) {
                     AsyncImage(
                         logoUrl, null,
                         modifier = Modifier
@@ -185,6 +189,7 @@ fun PhonePlayerChrome(
                         onToggleFavorite,
                     )
                 }
+                PhoneIconButton(Icons.Filled.Timer, appText(R.string.sleep_timer), onTimer)
                 PhoneIconButton(Icons.Filled.Settings, appText(R.string.video_view_mode), onViewMode)
             }
         }
@@ -206,6 +211,7 @@ fun PhonePlayerChrome(
             ) {
                 if (isLive) {
                     // Как пульт: вверх = следующий канал, вниз = предыдущий.
+                    onLastChannel?.let { PhoneIconButton(Icons.Filled.SkipPrevious, appText(R.string.previous_channel), it) }
                     PhoneIconButton(Icons.Filled.KeyboardArrowDown, "CH−", onPrevChannel)
                     PhoneIconButton(Icons.AutoMirrored.Filled.List, appText(R.string.list_234), onChannelList)
                     PhoneIconButton(Icons.Filled.KeyboardArrowUp, "CH+", onNextChannel)
@@ -331,13 +337,14 @@ fun PlayerOsd(
                         )
                     }
                     if (quality.isNotBlank()) {
-                        Text(quality, fontSize = 14.sp, color = Accent, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                        Text(quality, fontSize = 14.sp, color = Accent, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
             } else {
                 Column {
                     Text(networkTitle ?: smbPath?.substringAfterLast('/').orEmpty(), fontSize = 24.sp, color = TextMain, maxLines = 1)
                     Text(share?.name.orEmpty(), fontSize = 14.sp, color = TextDim)
+                    if (quality.isNotBlank()) Text(quality, fontSize = 14.sp, color = Accent)
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -365,6 +372,7 @@ fun FileControls(
     onForward: () -> Unit,
     onPickTrack: (TrackChoice?) -> Unit,
     onViewMode: () -> Unit,
+    onTimer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -400,6 +408,7 @@ fun FileControls(
             ControlButton(Icons.Filled.Stop, appText(R.string.stop), onStop)
             ControlButton(Icons.Filled.FastForward, appText(R.string.forward), onForward)
             if (onNextFile != null) ControlButton(Icons.Filled.SkipNext, appText(R.string.next), onNextFile)
+            ControlButton(Icons.Filled.Timer, appText(R.string.sleep_timer), onTimer)
             ControlButton(Icons.Filled.AspectRatio, appText(R.string.video_view_mode), onViewMode)
             val audio = tracks.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
             val subs = tracks.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT }

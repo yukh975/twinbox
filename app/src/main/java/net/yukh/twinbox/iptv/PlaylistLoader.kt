@@ -53,7 +53,6 @@ class PlaylistLoader(private val context: Context) {
         }.distinct()
         val guide = links.joinToString("|")
         if (guide.isNotBlank()) lastEpgFile().writeText(guide)
-        scheduleReload(guide)
         result.copy(epgUrl = guide)
     }
 
@@ -82,14 +81,7 @@ class PlaylistLoader(private val context: Context) {
 
     private fun lastGuideFile() = File(context.filesDir, "last-local-guide.txt")
 
-    /**
-     * Ссылки на плейлист/гид у провайдера (hls.gd, tv.team и подобные)
-     * персональные и протухают. Раз в 6 часов перезагружаем плейлист в фоне —
-     * иначе к следующему вечеру «ничего не работает» у всех, кроме тех, кто
-     * зашёл в настройки. Требует разрешения REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
-     * или хотя бы AlarmManager.setAndAllowWhileIdle.
-     */
-    private fun scheduleReload(epgUrl: String) {
+    fun scheduleReload(delayMs: Long?) {
         runCatching {
             val am = context.getSystemService(android.app.AlarmManager::class.java)
             val pi = android.app.PendingIntent.getBroadcast(
@@ -97,9 +89,13 @@ class PlaylistLoader(private val context: Context) {
                 android.content.Intent(context, net.yukh.twinbox.RefreshReceiver::class.java),
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
             )
+            if (delayMs == null) {
+                am.cancel(pi)
+                return@runCatching
+            }
             am.setAndAllowWhileIdle(
                 android.app.AlarmManager.ELAPSED_REALTIME,
-                android.os.SystemClock.elapsedRealtime() + 6 * 3600_000L,
+                android.os.SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(60_000L),
                 pi,
             )
         }

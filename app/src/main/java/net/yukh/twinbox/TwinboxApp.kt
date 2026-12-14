@@ -20,7 +20,7 @@ class TwinboxApp : Application() {
         repo = AppRepo(this, appScope)
     }
 
-    /** Фоновое обновление плейлистов/EPG (будильник раз в 6 часов, см. PlaylistLoader.scheduleReload). */
+    /** Фоновое обновление плейлистов/EPG (интервалы из настроек, см. PlaylistLoader.scheduleReload). */
     val appScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
     )

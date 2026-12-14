@@ -1,10 +1,19 @@
 package net.yukh.twinbox
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import net.yukh.twinbox.ui.player.PhonePlayerChrome
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -23,6 +32,31 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SettingsTextLayoutTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun playerActionsStayAccessibleWhenUnfolding() {
+        val width = mutableStateOf(320)
+        var timerClicks = 0
+        var previousClicks = 0
+        compose.setContent {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val density = constraints.maxWidth.toFloat() / width.value
+                CompositionLocalProvider(LocalDensity provides Density(density)) {
+                    PhonePlayerChrome(title = "Новости HD", subtitle = "Программа передач",
+                        quality = "1920×1080 50 FPS H.264", playing = true, isLive = true,
+                        onBack = {}, onPreviousFile = null, onNextFile = null, onToggleFavorite = {},
+                        onTimer = { timerClicks++ }, onViewMode = {}, onLastChannel = { previousClicks++ })
+                }
+            }
+        }
+        for (dp in listOf(320, 720, 320)) {
+            compose.runOnIdle { width.value = dp }
+            compose.onNodeWithText("Новости HD").assertIsDisplayed()
+            compose.onNodeWithContentDescription(appText(R.string.sleep_timer)).assertIsDisplayed().performClick()
+            compose.onNodeWithContentDescription(appText(R.string.previous_channel)).assertIsDisplayed().performClick()
+            compose.onNodeWithContentDescription(appText(R.string.video_view_mode)).assertIsDisplayed()
+        }
+        compose.runOnIdle { assertTrue(timerClicks == 3 && previousClicks == 3) }
+    }
 
     @Test
     fun settingsTitleAndStatusWrapOnNarrowPhones() {

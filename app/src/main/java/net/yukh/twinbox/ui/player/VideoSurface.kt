@@ -1,6 +1,10 @@
 package net.yukh.twinbox.ui.player
 
 import android.view.ViewGroup
+import android.graphics.Color
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
+import net.yukh.twinbox.data.SubtitleColor
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -22,7 +26,8 @@ import net.yukh.twinbox.ui.common.tvSafeAreaPadding
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun VideoSurface(exo: ExoPlayer, playing: Boolean, videoSize: VideoSize, mode: VideoViewMode) {
+internal fun VideoSurface(exo: ExoPlayer, playing: Boolean, videoSize: VideoSize, mode: VideoViewMode,
+    subtitlePercent: Int, subtitleColor: SubtitleColor) {
     val stretch = mode == VideoViewMode.STRETCH
     val frame = if (stretch) Modifier else Modifier.tvSafeAreaPadding()
     BoxWithConstraints(
@@ -46,6 +51,22 @@ internal fun VideoSurface(exo: ExoPlayer, playing: Boolean, videoSize: VideoSize
                     isFocusable = false
                     descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     useController = false
+                    subtitleView?.apply {
+                        if (subtitlePercent != 100) {
+                            setApplyEmbeddedFontSizes(false)
+                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitlePercent / 100f)
+                        }
+                        if (subtitleColor != SubtitleColor.AUTO) {
+                            val color = when (subtitleColor) {
+                                SubtitleColor.YELLOW -> Color.YELLOW
+                                SubtitleColor.CYAN -> Color.CYAN
+                                else -> Color.WHITE
+                            }
+                            setApplyEmbeddedStyles(false)
+                            setStyle(CaptionStyleCompat(color, Color.TRANSPARENT, Color.TRANSPARENT,
+                                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
+                        }
+                    }
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 }
             },

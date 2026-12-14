@@ -28,6 +28,21 @@ data class AppState(
     val favoriteFolderPaths: Map<String, String> = emptyMap(),
     /** проверять обновления на GitHub при запуске */
     val autoUpdate: Boolean = true,
+    val autoPlayLast: Boolean = false,
+    val showStreamInfo: Boolean = false,
+    val preferredAudio: String = "",
+    val smbOrder: SmbOrder = SmbOrder.NAME,
+    val hiddenSections: Set<HomeSection> = emptySet(),
+    val reconnectAttempts: Int = 5,
+    val playlistHours: Int = 6,
+    val guideHours: Int = 6,
+    val guideOffsetMinutes: Int = 0,
+    val startSection: HomeSection? = null,
+    val confirmExit: Boolean = false,
+    val osdSeconds: Int = 6,
+    val subtitlePercent: Int = 100,
+    val subtitleColor: SubtitleColor = SubtitleColor.AUTO,
+    val fileBehavior: FileBehavior = FileBehavior.ASK,
     val autoNext: Boolean = false,
     val bufferSec: Int = 5,
     val iptvBufferSec: Int? = null,
@@ -44,10 +59,52 @@ data class AppState(
 )
 
 @Serializable
+enum class SubtitleColor { AUTO, WHITE, YELLOW, CYAN }
+
+@Serializable
+enum class FileBehavior { ASK, RESUME, RESTART }
+
+val SUBTITLE_SIZES = listOf(75, 100, 125, 150, 200)
+val OSD_SECONDS = listOf(3, 5, 6, 10, 15, 30)
+val START_SECTIONS = listOf(HomeSection.IPTV, HomeSection.GUIDE, HomeSection.SMB, HomeSection.DLNA, HomeSection.LINK)
+fun AppState.visibleStart() = startSection?.takeIf { it in START_SECTIONS && it !in hiddenSections }
+
+enum class StorageItem { GUIDE, LOGOS, SMB, CHANNEL_HISTORY, FILE_HISTORY }
+
+fun AppState.clearHistory(item: StorageItem): AppState = when (item) {
+    StorageItem.CHANNEL_HISTORY -> copy(recentChannels = emptyList(), lastChannelKey = null)
+    StorageItem.FILE_HISTORY -> copy(resume = emptyMap(), watched = emptySet())
+    else -> error("Expected history")
+}
+
+@Serializable
+enum class HomeSection { IPTV, GUIDE, SMB, DLNA, LINK, FOLDERS, FAVORITES, RECENT, CONTINUE }
+
+@Serializable
+enum class SmbOrder { NAME, DATE, SIZE }
+
+@Serializable
 enum class VideoViewMode {
     @SerialName("fit") FIT,
     @SerialName("stretch") STRETCH,
     @SerialName("original") ORIGINAL,
+}
+
+val PLAYLIST_PERIODS = listOf(1, 3, 6, 12, 24)
+val GUIDE_PERIODS = listOf(1, 3, 6, 12)
+val GUIDE_OFFSETS = (-180..180 step 30).toList()
+val RECONNECT_OPTIONS = listOf(0, 1, 2, 3, 5, 10)
+
+fun AppState.nextRefreshDelay(guideLoaded: Long, now: Long): Long? {
+    if (playlists.isEmpty()) return null
+    fun remaining(loaded: Long, hours: Int): Long {
+        val period = hours * 3600_000L
+        val age = now - loaded
+        return if (loaded <= 0 || age !in 0 until period) 3600_000L else period - age
+    }
+    val playlistDelay = playlists.minOf { remaining(it.loadedAt, playlistHours) }
+    return if (guideLoaded > 0 || epgUrl.isNotBlank()) minOf(playlistDelay, remaining(guideLoaded, guideHours))
+        else playlistDelay
 }
 
 val IPTV_BUFFER_OPTIONS = listOf(2, 5, 10, 15, 20, 30, 45, 60)

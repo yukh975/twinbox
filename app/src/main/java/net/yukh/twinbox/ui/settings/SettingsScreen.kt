@@ -35,6 +35,18 @@ import kotlinx.coroutines.delay
 import net.yukh.twinbox.AppLanguage
 import net.yukh.twinbox.Routes
 import net.yukh.twinbox.data.AppRepo
+import net.yukh.twinbox.data.StorageItem
+import net.yukh.twinbox.data.FileBehavior
+import net.yukh.twinbox.data.SubtitleColor
+import net.yukh.twinbox.data.visibleStart
+import net.yukh.twinbox.data.OSD_SECONDS
+import net.yukh.twinbox.data.SUBTITLE_SIZES
+import net.yukh.twinbox.data.GUIDE_OFFSETS
+import net.yukh.twinbox.data.GUIDE_PERIODS
+import net.yukh.twinbox.data.PLAYLIST_PERIODS
+import net.yukh.twinbox.data.RECONNECT_OPTIONS
+import net.yukh.twinbox.data.HomeSection
+import net.yukh.twinbox.data.SmbOrder
 import net.yukh.twinbox.data.iptvBufferSeconds
 import net.yukh.twinbox.data.favoriteFolders
 import net.yukh.twinbox.data.smbCounts
@@ -131,6 +143,12 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
                 ) { repo.setHideAdultCategories(!state.hideAdultCategories) }
             }
 
+            item {
+                SettingsRow(appText(R.string.auto_play_last), checked = state.autoPlayLast) {
+                    repo.setAutoPlayLast(!state.autoPlayLast)
+                }
+            }
+            item { SettingsRow(appText(R.string.iptv_options)) { nav.navigate(Routes.IPTV_OPTIONS) } }
             item { SectionTitle(appText(R.string.smb_shares)) }
             item {
                 SettingsRow(
@@ -140,7 +158,20 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
             }
             item { SettingsRow(appText(R.string.add_server)) { nav.navigate(Routes.ADD_SERVER) } }
 
+            item {
+                SettingsRow(appText(R.string.smb_sort), sortLabel(state.smbOrder)) { nav.navigate(Routes.SMB_SORT) }
+            }
+            item { SettingsRow(appText(R.string.file_behavior), behaviorLabel(state.fileBehavior)) { nav.navigate(Routes.FILE_BEHAVIOR) } }
             item { SectionTitle(appText(R.string.player)) }
+            item { SettingsRow(appText(R.string.player_appearance)) { nav.navigate(Routes.APPEARANCE) } }
+            item {
+                SettingsRow(appText(R.string.preferred_audio), audioLabel(state.preferredAudio)) { nav.navigate(Routes.AUDIO_LANGUAGE) }
+            }
+            item {
+                SettingsRow(appText(R.string.stream_info), checked = state.showStreamInfo) {
+                    repo.setStreamInfo(!state.showStreamInfo)
+                }
+            }
             item {
                 SettingsRow(appText(R.string.video_view_mode), videoViewModeLabel(state.videoViewMode)) {
                     nav.navigate(Routes.VIDEO_VIEW_MODE)
@@ -159,7 +190,12 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
                 ) { nav.navigate(Routes.SMB_BUFFER) }
             }
 
+            item { SectionTitle(appText(R.string.home_title)) }
+            item { SettingsRow(appText(R.string.startup_section), startLabel(state.visibleStart())) { nav.navigate(Routes.START_SECTION) } }
+            item { SettingsRow(appText(R.string.exit_confirm), checked = state.confirmExit) { repo.setConfirmExit(!state.confirmExit) } }
+            item { SettingsRow(appText(R.string.home_sections)) { nav.navigate(Routes.HOME_SECTIONS) } }
             item { SectionTitle(appText(R.string.data)) }
+            item { SettingsRow(appText(R.string.storage_title)) { nav.navigate(Routes.STORAGE) } }
             item { SettingsRow(appText(R.string.backup), appText(R.string.cloud_backup_code_or_file)) { nav.navigate(Routes.BACKUP) } }
         }
     }
@@ -259,4 +295,195 @@ internal fun SettingsRow(
             )
         }
     }
+}
+
+internal fun sortLabel(order: SmbOrder) = appText(when (order) {
+    SmbOrder.NAME -> R.string.sort_name
+    SmbOrder.DATE -> R.string.sort_date
+    SmbOrder.SIZE -> R.string.sort_size
+})
+
+internal fun audioLabel(code: String): String = if (code.isBlank()) appText(R.string.player_auto)
+    else Locale.forLanguageTag(code).let { it.getDisplayLanguage(it) }
+
+@Composable
+internal fun <T> ChoiceScreen(title: String, choices: List<T>, current: T, label: (T) -> String, showSelection: Boolean = true, select: (T) -> Unit) {
+    val focus = remember { FocusRequester() }
+    AutoFocus(focus)
+    ScreenScaffold(title) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
+            state = rememberLazyListState((choices.indexOf(current) - 1).coerceAtLeast(0))) {
+            items(choices) { option ->
+                SettingsRow(label(option), trailing = if (showSelection && option == current) appText(R.string.selected_option) else "",
+                    focusRequester = focus.takeIf { option == current }) { select(option) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeSectionsScreen(repo: AppRepo) {
+    val state by repo.state.collectAsStateWithLifecycle()
+    val focus = remember { FocusRequester() }
+    AutoFocus(focus)
+    ScreenScaffold(appText(R.string.home_sections)) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad())) {
+            items(HomeSection.entries) { section ->
+                val label = startLabel(section)
+                SettingsRow(label, checked = section !in state.hiddenSections,
+                    focusRequester = focus.takeIf { section == HomeSection.IPTV }) { repo.toggleSection(section) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StorageScreen(repo: AppRepo) {
+    val context = LocalContext.current
+    val focus = remember { FocusRequester() }
+    var armed by remember { mutableStateOf<StorageItem?>(null) }
+    var pending by remember { mutableStateOf<StorageItem?>(null) }
+    var usage by remember { mutableStateOf<Pair<Long, Map<StorageItem, Long>>?>(null) }
+    var message by remember { mutableStateOf("") }
+    AutoFocus(focus)
+    LaunchedEffect(armed) {
+        if (armed != null) {
+            delay(4_000)
+            armed = null
+        }
+    }
+    LaunchedEffect(pending) {
+        val target = pending
+        if (target == null && usage != null) return@LaunchedEffect
+        try {
+            if (target != null) repo.clearStorage(target)
+            usage = repo.storageUsage()
+            if (target != null) message = appText(R.string.clear_ok)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            message = appText(R.string.storage_error)
+        } finally {
+            pending = null
+        }
+    }
+    ScreenScaffold(appText(R.string.storage_title)) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad())) {
+            item {
+                val free = usage?.let { android.text.format.Formatter.formatFileSize(context, it.first) } ?: "…"
+                SectionTitle(listOf(appText(R.string.free_space), free, message).filter { it.isNotBlank() }.joinToString(" · "))
+            }
+            items(StorageItem.entries) { item ->
+                val label = when (item) {
+                    StorageItem.GUIDE -> R.string.guide_cache
+                    StorageItem.LOGOS -> R.string.logos_cache
+                    StorageItem.SMB -> R.string.metadata_cache
+                    StorageItem.CHANNEL_HISTORY -> R.string.clear_tv
+                    StorageItem.FILE_HISTORY -> R.string.clear_smb
+                }
+                val amount = usage?.second?.get(item)
+                val confirm = armed == item
+                val history = item == StorageItem.CHANNEL_HISTORY || item == StorageItem.FILE_HISTORY
+                SettingsRow(appText(label), when {
+                    confirm -> appText(R.string.clear_again)
+                    amount == null -> "…"
+                    history -> amount.toString()
+                    else -> android.text.format.Formatter.formatFileSize(context, amount)
+                }, trailing = if (history) "" else appText(R.string.clear_action),
+                    error = confirm, busy = pending == item, focusRequester = focus.takeIf { item == StorageItem.GUIDE }) {
+                    if (pending == null) {
+                        message = ""
+                        armed = if (confirm) null else item
+                        if (confirm) pending = item
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal class NumberOption(
+    val title: Int, val choices: List<Int>, val current: Int,
+    val label: (Int) -> String, val select: (Int) -> Unit,
+)
+
+@Composable
+internal fun NumberSettings(title: Int, options: List<NumberOption>) {
+    var selected by remember { mutableStateOf<Int?>(null) }
+    var last by remember { mutableStateOf(options.first().title) }
+    val current = options.firstOrNull { it.title == selected }
+    if (current != null) {
+        androidx.activity.compose.BackHandler { selected = null }
+        ChoiceScreen(appText(current.title), current.choices, current.current, current.label) {
+            current.select(it)
+            selected = null
+        }
+        return
+    }
+    val focus = remember { FocusRequester() }
+    AutoFocus(focus)
+    ScreenScaffold(appText(title)) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad())) {
+            items(options) { option ->
+                SettingsRow(appText(option.title), option.label(option.current),
+                    focusRequester = focus.takeIf { option.title == last }) {
+                    last = option.title
+                    selected = option.title
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun IptvOptions(repo: AppRepo) {
+    val state by repo.state.collectAsStateWithLifecycle()
+    val hours = { h: Int -> appText(R.string.period_hours, h) }
+    NumberSettings(R.string.iptv_options, listOf(
+        NumberOption(R.string.reconnect_count, RECONNECT_OPTIONS, state.reconnectAttempts,
+            { if (it == 0) appText(R.string.off) else it.toString() }, repo::setReconnectAttempts),
+        NumberOption(R.string.playlist_period, PLAYLIST_PERIODS, state.playlistHours, hours, repo::setPlaylistHours),
+        NumberOption(R.string.guide_period, GUIDE_PERIODS, state.guideHours, hours, repo::setGuideHours),
+        NumberOption(R.string.guide_offset, GUIDE_OFFSETS, state.guideOffsetMinutes, { minutes ->
+            val abs = kotlin.math.abs(minutes)
+            if (minutes == 0) appText(R.string.off)
+            else (if (minutes < 0) "−" else "+") + "%02d:%02d".format(Locale.ROOT, abs / 60, abs % 60)
+        }, repo::setGuideOffset),
+    ))
+}
+
+internal fun startLabel(section: HomeSection?) = when (section) {
+    HomeSection.IPTV -> "IPTV"
+    HomeSection.GUIDE -> appText(R.string.tv_guide)
+    HomeSection.SMB -> "SMB/CIFS"
+    HomeSection.DLNA -> "DLNA / UPnP"
+    HomeSection.LINK -> appText(R.string.open_network_link)
+    HomeSection.FOLDERS -> appText(R.string.folder_shelf)
+    HomeSection.FAVORITES -> appText(R.string.favorite_channels)
+    HomeSection.RECENT -> appText(R.string.recently_watched_channels)
+    HomeSection.CONTINUE -> appText(R.string.continue_watching)
+    null -> appText(R.string.home_title)
+}
+
+internal fun behaviorLabel(value: FileBehavior) = appText(when (value) {
+    FileBehavior.ASK -> R.string.ask_each_time
+    FileBehavior.RESUME -> R.string.resume_file
+    FileBehavior.RESTART -> R.string.play_from_beginning
+})
+
+@Composable
+internal fun AppearanceScreen(repo: AppRepo) {
+    val state by repo.state.collectAsStateWithLifecycle()
+    NumberSettings(R.string.player_appearance, listOf(
+        NumberOption(R.string.hide_controls, OSD_SECONDS, state.osdSeconds,
+            { appText(R.string.label_1_s_s, it) }, repo::setOsdSeconds),
+        NumberOption(R.string.sub_scale, SUBTITLE_SIZES, state.subtitlePercent,
+            { "$it%" }, repo::setSubtitlePercent),
+        NumberOption(R.string.sub_color, SubtitleColor.entries.indices.toList(), state.subtitleColor.ordinal,
+            { appText(when (SubtitleColor.entries[it]) {
+                SubtitleColor.AUTO -> R.string.player_auto
+                SubtitleColor.WHITE -> R.string.sub_white
+                SubtitleColor.YELLOW -> R.string.sub_yellow
+                SubtitleColor.CYAN -> R.string.sub_cyan
+            }) }, { repo.setSubtitleColor(SubtitleColor.entries[it]) }),
+    ))
 }

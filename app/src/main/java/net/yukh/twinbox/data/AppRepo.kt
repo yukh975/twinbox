@@ -3,6 +3,7 @@ package net.yukh.twinbox.data
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
 import android.content.Context
+import coil.imageLoader
 import android.net.ConnectivityManager
 import android.util.Log
 import kotlinx.coroutines.CancellationException
@@ -56,7 +57,9 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
     }.stateIn(appScope, SharingStarted.Eagerly, emptyList())
 
     private val _epg = MutableStateFlow(Epg.EMPTY)
-    val epg: StateFlow<Epg> = _epg.asStateFlow()
+    val epg: StateFlow<Epg> = combine(_epg, state.map { it.guideOffsetMinutes }.distinctUntilChanged()) { raw, minutes ->
+        raw.shifted(minutes)
+    }.stateIn(appScope, SharingStarted.Eagerly, Epg.EMPTY)
 
     private val _sync = MutableStateFlow(SyncState())
     val sync: StateFlow<SyncState> = _sync.asStateFlow()
@@ -123,10 +126,81 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         }
     }
 
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    suspend fun storageUsage() = withContext(Dispatchers.IO) {
+        context.filesDir.usableSpace to mapOf(
+            StorageItem.GUIDE to guideCache.bytes,
+            StorageItem.LOGOS to (context.imageLoader.diskCache?.size ?: 0L),
+            StorageItem.SMB to smbMediaCache.bytes,
+            StorageItem.CHANNEL_HISTORY to state.value.recentChannels.size.toLong(),
+            StorageItem.FILE_HISTORY to (state.value.resume.size + state.value.watched.size).toLong(),
+        )
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    suspend fun clearStorage(item: StorageItem) = withContext(Dispatchers.IO) {
+        when (item) {
+            StorageItem.GUIDE -> epgLock.withLock {
+                guideCache.clear()
+                _epg.value = Epg.EMPTY
+                activeGuideKey = null
+            }
+            StorageItem.LOGOS -> {
+                context.imageLoader.diskCache?.clear()
+                context.imageLoader.memoryCache?.clear()
+            }
+            StorageItem.SMB -> smbMediaCache.clear()
+            else -> synchronized(this@AppRepo) {
+                val next = state.value.clearHistory(item)
+                check(prefs.save(next))
+                _state.value = next
+                if (item == StorageItem.FILE_HISTORY) lastPlayed = ""
+            }
+        }
+    }
+
+    private fun scheduleRefresh() {
+        playlistLoader.scheduleReload(state.value.nextRefreshDelay(_epg.value.loadedAt.takeIf {
+            _epg.value.channels.isNotEmpty()
+        } ?: 0L, System.currentTimeMillis()))
+    }
+
+    fun setPlaylistHours(hours: Int) {
+        update { it.copy(playlistHours = hours) }
+        scheduleRefresh()
+    }
+
+    fun setGuideHours(hours: Int) {
+        update { it.copy(guideHours = hours) }
+        scheduleRefresh()
+    }
+
+    fun setGuideOffset(minutes: Int) = update { it.copy(guideOffsetMinutes = minutes) }
+    fun setReconnectAttempts(count: Int) = update { it.copy(reconnectAttempts = count) }
+
     fun setAutoUpdate(on: Boolean) = update { it.copy(autoUpdate = on) }
 
     fun setVideoViewMode(mode: VideoViewMode) = update { it.copy(videoViewMode = mode) }
 
+    fun setAutoPlayLast(enabled: Boolean) = update { it.copy(autoPlayLast = enabled) }
+    fun setStreamInfo(enabled: Boolean) = update { it.copy(showStreamInfo = enabled) }
+    fun setPreferredAudio(code: String) = update { it.copy(preferredAudio = code) }
+    fun setSmbOrder(order: SmbOrder) = update { it.copy(smbOrder = order) }
+    fun toggleSection(section: HomeSection) = update {
+        val hidden = it.hiddenSections
+        it.copy(hiddenSections = if (section in hidden) hidden - section else hidden + section,
+            startSection = it.startSection?.takeUnless { start -> start == section })
+    }
+
+    // Only the running session owns the timer, never a backup or a new process.
+    var sleepDeadlineMs = 0L
+
+    fun setStartSection(value: HomeSection?) = update { it.copy(startSection = value) }
+    fun setConfirmExit(value: Boolean) = update { it.copy(confirmExit = value) }
+    fun setOsdSeconds(value: Int) = update { it.copy(osdSeconds = value) }
+    fun setSubtitlePercent(value: Int) = update { it.copy(subtitlePercent = value) }
+    fun setSubtitleColor(value: SubtitleColor) = update { it.copy(subtitleColor = value) }
+    fun setFileBehavior(value: FileBehavior) = update { it.copy(fileBehavior = value) }
     fun setAutoNext(on: Boolean) = update { it.copy(autoNext = on) }
 
     fun setBufferSec(sec: Int) = update { it.copy(bufferSec = sec, iptvBufferSec = it.iptvBufferSeconds()) }
@@ -139,8 +213,9 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         st.copy(favoriteChannels = if (name in st.favoriteChannels) st.favoriteChannels - name else st.favoriteChannels + name)
     }
 
-    fun addRecentChannel(name: String) = update { st ->
-        st.copy(recentChannels = (listOf(name) + (st.recentChannels - name)).take(20))
+    fun addRecentChannel(channel: TvChannel) = update { st ->
+        if (channel.isAdult()) return@update st
+        st.copy(lastChannelKey = channel.id, recentChannels = (listOf(channel.name) + (st.recentChannels - channel.name)).take(20))
     }
 
     fun setChannelGroup(group: String) = update { it.copy(playbackChannelGroup = group) }
@@ -333,7 +408,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         if (positionMs <= 0) return@update st
         val key = resumeKey(shareId, path)
         st.copy(
-            resume = st.resume + (key to positionMs),
+            resume = (st.resume - key) + (key to positionMs),
             watched = st.watched.filterNot { it == key || key.startsWith("$it/") }.toSet(),
         )
     }
@@ -392,6 +467,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
             _sync.value = SyncState(running = false, text = text, failed = failed)
         } finally {
             syncLock.unlock()
+            scheduleRefresh()
         }
     }
 
@@ -436,7 +512,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         showCachedChannels(playlists)
         for (pl in playlists) {
             val cached = playlistLoader.cachedChannels(pl.id)
-            val stale = pl.loadedAt == 0L || now - pl.loadedAt > 6 * 3600_000L
+            val stale = pl.loadedAt == 0L || now - pl.loadedAt !in 0L until state.value.playlistHours * 3600_000L
             val loaded = if (!force && cached.isNotEmpty() && !stale) null else runCatching { retryDns { playlistLoader.fetch(pl) } }
             val channels = loaded?.getOrNull()?.channels ?: cached
             if (loaded != null) {
@@ -478,7 +554,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
 
     /**
      * XMLTV. Сначала адрес из настроек, затем x-tvg-url плейлиста, затем x-tvg-loc.
-     * Несколько адресов через «|» пробуем по очереди. Кэш на 6 часов — только когда force=false.
+     * Несколько адресов через «|» пробуем по очереди. При ручном обновлении интервал не учитывается.
      */
     suspend fun refreshEpg(force: Boolean) = withContext(Dispatchers.IO) {
         epgLock.withLock {
@@ -490,7 +566,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
                 activeGuideKey = key
             }
             val current = _epg.value
-            if (!force && current.channels.isNotEmpty() && System.currentTimeMillis() - current.loadedAt < 6 * 3600_000L) {
+            if (!force && current.channels.isNotEmpty() && System.currentTimeMillis() - current.loadedAt in 0L until state.value.guideHours * 3600_000L) {
                 return@withLock
             }
             val keys = _channels.value.flatMap(M3u::epgKeys).toSet()

@@ -33,6 +33,22 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import net.yukh.twinbox.iptv.lastPlayable
+import net.yukh.twinbox.ui.settings.ChoiceScreen
+import net.yukh.twinbox.ui.settings.HomeSectionsScreen
+import net.yukh.twinbox.ui.settings.sortLabel
+import net.yukh.twinbox.ui.settings.audioLabel
+import net.yukh.twinbox.data.SmbOrder
+import net.yukh.twinbox.data.HomeSection
+import net.yukh.twinbox.data.START_SECTIONS
+import net.yukh.twinbox.data.visibleStart
+import net.yukh.twinbox.data.FileBehavior
+import net.yukh.twinbox.ui.settings.startLabel
+import net.yukh.twinbox.ui.settings.behaviorLabel
+import net.yukh.twinbox.ui.common.PillButton
+import net.yukh.twinbox.ui.common.AutoFocus
 import kotlinx.coroutines.launch
 import net.yukh.twinbox.data.favoriteStartPath
 import net.yukh.twinbox.data.smbStartPath
@@ -100,7 +116,14 @@ class MainActivity : ComponentActivity() {
         outState.putString("incomingLink", incomingLink.value)
     }
 
+    internal var allowAutoPlay = false
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        allowAutoPlay = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        allowAutoPlay = savedInstanceState == null && intent.action == Intent.ACTION_MAIN
         if (savedInstanceState == null) {
             handleView(intent)
         } else {
@@ -159,6 +182,14 @@ class MainActivity : ComponentActivity() {
 }
 
 object Routes {
+    const val IPTV_OPTIONS = "iptv-options"
+    const val START_SECTION = "start-section"
+    const val FILE_BEHAVIOR = "file-behavior"
+    const val APPEARANCE = "appearance"
+    const val STORAGE = "storage"
+    const val HOME_SECTIONS = "home-sections"
+    const val AUDIO_LANGUAGE = "audio-language"
+    const val SMB_SORT = "smb-sort"
     const val HOME = "home"
     const val TV = "tv"
     const val GUIDE = "guide"
@@ -234,7 +265,53 @@ fun AppNavHost(
         onUpdateOpened()
     }
     NavHost(nav, startDestination = Routes.HOME) {
-        menuDestination(Routes.HOME) {
+        menuDestination(Routes.HOME) { entry ->
+            val homeState by repo.state.collectAsStateWithLifecycle()
+            var exiting by remember { mutableStateOf(false) }
+            androidx.activity.compose.BackHandler(enabled = homeState.confirmExit) { exiting = true }
+            if (exiting) {
+                val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { exiting = false },
+                    title = { androidx.compose.material3.Text(appText(R.string.exit_prompt)) },
+                    confirmButton = {
+                        AutoFocus(focus)
+                        PillButton(appText(R.string.exit_action), { activity?.finish() }, focusRequester = focus)
+                    },
+                    dismissButton = { PillButton(appText(R.string.cancel), { exiting = false }) },
+                )
+            }
+            LaunchedEffect(entry) {
+                if (activity == null || !activity.allowAutoPlay) return@LaunchedEffect
+                val initial = repo.state.value
+                val name = initial.recentChannels.firstOrNull()
+                if (incomingLink != null || openUpdate) {
+                    activity.allowAutoPlay = false
+                    return@LaunchedEffect
+                }
+                val channel = if (initial.autoPlayLast && name != null && HomeSection.IPTV !in initial.hiddenSections) {
+                    withTimeoutOrNull(12_000) { repo.channels.first { it.isNotEmpty() } }
+                        ?.lastPlayable(name, initial.lastChannelKey)
+                } else null
+                val canStart = activity.allowAutoPlay
+                activity.allowAutoPlay = false
+                if (!canStart || nav.currentBackStackEntry != entry || activity.incomingLink.value != null ||
+                    !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+                if (channel == null) {
+                    val route = when (initial.visibleStart()) {
+                        HomeSection.IPTV -> Routes.TV
+                        HomeSection.GUIDE -> Routes.GUIDE
+                        HomeSection.SMB -> Routes.SMB
+                        HomeSection.DLNA -> Routes.DLNA
+                        HomeSection.LINK -> Routes.OPEN_LINK
+                        else -> return@LaunchedEffect
+                    }
+                    nav.navigate(route)
+                    return@LaunchedEffect
+                }
+                repo.setChannelGroup(channel.group)
+                nav.navigate(Routes.channel(channel.id))
+            }
             HomeScreen(
                 repo,
                 onTv = { nav.navigate(Routes.TV) },
@@ -252,6 +329,7 @@ fun AppNavHost(
                 onLinkConsumed = { activity?.incomingLink?.value = null },
                 updateAvailable = updateAvailable,
                 onOpenUpdate = onOpenUpdate,
+                onResumeFile = { id, path -> nav.navigate(Routes.file(id, path)) },
                 onOpenShare = { shareId, path ->
                     nav.navigate(Routes.browse(shareId, favoriteRoot = path))
                 },
@@ -336,6 +414,37 @@ fun AppNavHost(
         }
         menuDestination(Routes.SETTINGS) {
             SettingsScreen(repo, nav, refreshAll)
+        }
+        menuDestination(Routes.IPTV_OPTIONS) { net.yukh.twinbox.ui.settings.IptvOptions(repo) }
+        menuDestination(Routes.APPEARANCE) { net.yukh.twinbox.ui.settings.AppearanceScreen(repo) }
+        menuDestination(Routes.START_SECTION) {
+            val state = repo.state.value
+            ChoiceScreen(appText(R.string.startup_section), listOf(null) + START_SECTIONS.filterNot { it in state.hiddenSections },
+                state.visibleStart(), ::startLabel) {
+                repo.setStartSection(it)
+                nav.popBackStack()
+            }
+        }
+        menuDestination(Routes.FILE_BEHAVIOR) {
+            ChoiceScreen(appText(R.string.file_behavior), FileBehavior.entries, repo.state.value.fileBehavior, ::behaviorLabel) {
+                repo.setFileBehavior(it)
+                nav.popBackStack()
+            }
+        }
+        menuDestination(Routes.STORAGE) { net.yukh.twinbox.ui.settings.StorageScreen(repo) }
+        menuDestination(Routes.HOME_SECTIONS) { HomeSectionsScreen(repo) }
+        menuDestination(Routes.SMB_SORT) {
+            ChoiceScreen(appText(R.string.smb_sort), SmbOrder.entries, repo.state.value.smbOrder, ::sortLabel) {
+                repo.setSmbOrder(it)
+                nav.popBackStack()
+            }
+        }
+        menuDestination(Routes.AUDIO_LANGUAGE) {
+            val languages = listOf("", "ru", "en", "zh", "de", "fr", "es", "it", "ja", "ko", "uk", "hy")
+            ChoiceScreen(appText(R.string.preferred_audio), languages, repo.state.value.preferredAudio, ::audioLabel) {
+                repo.setPreferredAudio(it)
+                nav.popBackStack()
+            }
         }
         menuDestination(Routes.LANGUAGE) {
             LanguageScreen(

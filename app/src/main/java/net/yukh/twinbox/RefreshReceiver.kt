@@ -10,7 +10,7 @@ class RefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as? TwinboxApp ?: return
         app.appScope.launch {
-            runCatching { app.repo.sync(force = true) }
+            runCatching { app.repo.sync(force = false) }
         }
     }
 }

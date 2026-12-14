@@ -69,6 +69,9 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import net.yukh.twinbox.R
 import net.yukh.twinbox.data.AppRepo
+import net.yukh.twinbox.data.HomeSection
+import net.yukh.twinbox.smb.SmbItem
+import net.yukh.twinbox.ui.player.clock
 import net.yukh.twinbox.data.favoriteFolders
 import net.yukh.twinbox.data.smbCounts
 import net.yukh.twinbox.data.favoriteKey
@@ -106,6 +109,7 @@ fun HomeScreen(
     onImported: (String) -> Unit,
     updateAvailable: Boolean = false,
     onOpenUpdate: () -> Unit = {},
+    onResumeFile: (String, String) -> Unit,
     onOpenShare: (shareId: String, path: String) -> Unit = { _, _ -> },
 ) {
     val st by repo.state.collectAsState()
@@ -114,11 +118,30 @@ fun HomeScreen(
     val sync by repo.sync.collectAsState()
     val tv = isTvDevice()
     var lastTile by rememberSaveable { mutableStateOf(0) }
-    val favorites = remember(st.favorites, st.shares) { st.favoriteFolders() }
-    val favChannels = remember(channels, st.favoriteChannels) {
+    val hidden = st.hiddenSections
+    val focusedTile = when (lastTile) {
+        0 -> HomeSection.IPTV
+        1 -> HomeSection.GUIDE
+        2 -> HomeSection.SMB
+        5 -> HomeSection.DLNA
+        6 -> HomeSection.LINK
+        else -> null
+    }.let { if (it != null && it in hidden) 3 else lastTile }
+    val favorites = if (HomeSection.FOLDERS in hidden) emptyList() else remember(st.favorites, st.shares) { st.favoriteFolders() }
+    val unfinished = remember(st.resume, st.shares, hidden) {
+        if (HomeSection.CONTINUE in hidden) emptyList() else {
+            val ids = st.shares.map { it.id }.toSet()
+            st.resume.entries.toList().asReversed().asSequence().filter { (key, ms) ->
+                ms > 0 && key.substringBefore('|') in ids &&
+                    key.substringAfterLast('.').lowercase() in SmbItem.VIDEO_EXT
+            }.take(10).toList()
+        }
+    }
+    val continueState = rememberLazyListState()
+    val favChannels = if (HomeSection.FAVORITES in hidden) emptyList() else remember(channels, st.favoriteChannels) {
         channelsInGroup(channels, FAVORITE_CHANNELS, st.favoriteChannels, emptyList())
     }
-    val recentChannels = remember(channels, st.recentChannels) {
+    val recentChannels = if (HomeSection.RECENT in hidden) emptyList() else remember(channels, st.recentChannels) {
         channelsInGroup(channels, RECENT_CHANNELS, emptyList(), st.recentChannels)
             .distinctBy { it.id }
             .take(10)
@@ -127,6 +150,7 @@ fun HomeScreen(
     val favoriteChannelsState = rememberLazyListState()
     val recentChannelsState = rememberLazyListState()
     val firstShelf = when {
+        unfinished.isNotEmpty() -> continueState
         favorites.isNotEmpty() -> favoriteFoldersState
         favChannels.isNotEmpty() -> favoriteChannelsState
         recentChannels.isNotEmpty() -> recentChannelsState
@@ -167,7 +191,7 @@ fun HomeScreen(
             maxItemsInEachRow = perRow,
         ) {
             val tileMod = Modifier.weight(1f).heightIn(min = tileH)
-            Tile(
+            if (HomeSection.IPTV !in hidden) Tile(
                 "IPTV",
                 Icons.Filled.LiveTv,
                 when {
@@ -176,7 +200,7 @@ fun HomeScreen(
                     st.playlists.isNotEmpty() -> sync.text.ifBlank { appText(R.string.refreshing_playlist) }
                     else -> appText(R.string.no_playlist_added)
                 },
-                autoFocus = tv && lastTile == 0,
+                autoFocus = tv && focusedTile == 0,
                 modifier = tileMod,
                 onClick = {
                     lastTile = 0
@@ -184,7 +208,7 @@ fun HomeScreen(
                     onTv()
                 },
             )
-            Tile(
+            if (HomeSection.GUIDE !in hidden) Tile(
                 appText(R.string.tv_guide),
                 Icons.Filled.CalendarMonth,
                 when {
@@ -193,34 +217,34 @@ fun HomeScreen(
                     epg.channels.isEmpty() -> appText(R.string.not_loaded_yet)
                     else -> appText(R.string.now_and_next)
                 },
-                autoFocus = tv && lastTile == 1,
+                autoFocus = tv && focusedTile == 1,
                 modifier = tileMod,
                 onClick = { lastTile = 1; onGuide() },
             )
-            Tile(
+            if (HomeSection.SMB !in hidden) Tile(
                 "SMB/CIFS",
                 Icons.Filled.Storage,
                 when {
                     st.servers.isEmpty() -> appText(R.string.not_set_up)
                     else -> smbCounts(st.servers.size, st.favoriteFolders().size)
                 },
-                autoFocus = tv && lastTile == 2,
+                autoFocus = tv && focusedTile == 2,
                 modifier = tileMod,
                 onClick = { lastTile = 2; onSmb() },
             )
-            Tile(
+            if (HomeSection.DLNA !in hidden) Tile(
                 "DLNA / UPnP",
                 Icons.Filled.Cast,
                 appText(R.string.dlna_network_libraries),
-                autoFocus = tv && lastTile == 5,
+                autoFocus = tv && focusedTile == 5,
                 modifier = tileMod,
                 onClick = { lastTile = 5; onDlna() },
             )
-            Tile(
+            if (HomeSection.LINK !in hidden) Tile(
                 appText(R.string.open_network_link),
                 Icons.Filled.Link,
                 "HTTP, HTTPS, RTSP",
-                autoFocus = tv && lastTile == 6,
+                autoFocus = tv && focusedTile == 6,
                 modifier = tileMod,
                 onClick = { lastTile = 6; onOpenLink() },
             )
@@ -228,7 +252,7 @@ fun HomeScreen(
                 appText(R.string.settings),
                 Icons.Filled.Settings,
                 appText(R.string.playlists_epg_smb),
-                autoFocus = tv && lastTile == 3,
+                autoFocus = tv && focusedTile == 3,
                 modifier = tileMod,
                 onClick = { lastTile = 3; onSettings() },
             )
@@ -236,7 +260,7 @@ fun HomeScreen(
                 stringResource(R.string.about_app_title),
                 Icons.Filled.Info,
                 stringResource(R.string.about_app_subtitle),
-                autoFocus = tv && lastTile == 4,
+                autoFocus = tv && focusedTile == 4,
                 modifier = if (firstShelf != null) tileMod.onPreviewKeyEvent { event ->
                     if (event.key != Key.DirectionDown || event.type != KeyEventType.KeyDown) {
                         return@onPreviewKeyEvent false
@@ -267,6 +291,23 @@ fun HomeScreen(
             }
         }
 
+        if (unfinished.isNotEmpty()) {
+            Spacer(Modifier.height(30.dp))
+            Text(appText(R.string.continue_watching), fontSize = 22.sp, color = TextMain)
+            Spacer(Modifier.height(10.dp))
+            LazyRow(state = continueState, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                itemsIndexed(unfinished, key = { _, e -> e.key }) { index, entry ->
+                    val file = entry.key.substringAfter('|')
+                    val focus = if (index == 0) Modifier.focusRequester(firstCard) else Modifier
+                    Column(focus.width(210.dp).buttonSurface().clickable {
+                        onResumeFile(entry.key.substringBefore('|'), file)
+                    }.padding(12.dp)) {
+                        Text(file.substringAfterLast('/'), fontSize = 16.sp, color = TextMain)
+                        Text(appText(R.string.resume_at) + entry.value.clock(), fontSize = 13.sp, color = Accent)
+                    }
+                }
+            }
+        }
         if (favorites.isNotEmpty()) {
             Spacer(Modifier.height(30.dp))
             Text(appText(R.string.favorites), fontSize = 22.sp, color = TextMain)

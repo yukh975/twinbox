@@ -68,6 +68,7 @@ import net.yukh.twinbox.data.Share
 import net.yukh.twinbox.data.favoriteKey
 import net.yukh.twinbox.data.resumeKey
 import net.yukh.twinbox.smb.SmbClient
+import net.yukh.twinbox.smb.orderedBy
 import net.yukh.twinbox.smb.SmbItem
 import net.yukh.twinbox.smb.SmbMediaInfo
 import net.yukh.twinbox.ui.common.AutoFocus
@@ -109,7 +110,7 @@ fun SmbBrowserScreen(
         }
         return
     }
-    BrowserScreen(repo, share, state.favorites, state.resume, state.watched, startPath, favoriteRoot, onPlay)
+    BrowserScreen(repo, share, state.favorites, state.resume, state.watched, state.smbOrder, startPath, favoriteRoot, onPlay)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -120,6 +121,7 @@ private fun BrowserScreen(
     favorites: List<String>,
     resume: Map<String, Long>,
     watched: Set<String>,
+    sortOrder: net.yukh.twinbox.data.SmbOrder,
     startPath: String,
     favoriteRoot: String?,
     onPlay: (String) -> Unit,
@@ -272,7 +274,7 @@ private fun BrowserScreen(
         error = ""
         val cached = SmbClient.cached(share, path)
         if (cached != null) {
-            items = cached
+            items = cached.orderedBy(sortOrder)
             loading = false
             // Иначе фокус уйдёт на строку прежней папки, которая сразу исчезнет.
             repeat(2) { withFrameNanos { } }
@@ -281,7 +283,7 @@ private fun BrowserScreen(
             loading = true
         }
         runCatching { SmbClient.list(share, folder) }
-            .onSuccess { items = it }
+            .onSuccess { items = it.orderedBy(sortOrder) }
             .onFailure {
                 if (it is CancellationException) throw it
                 if (cached == null) error = friendlySmbError(it)

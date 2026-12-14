@@ -25,6 +25,10 @@ object SettingsBackup {
             (it.url.startsWith("https://", true) || it.url.startsWith("http://", true)) })
         require(state.playlists.distinctBy { it.id }.size == state.playlists.size)
         require(state.bufferSec in 1..60 && state.iptvBufferSec?.let { it in 1..60 } != false)
+        require(state.reconnectAttempts in RECONNECT_OPTIONS && state.guideOffsetMinutes in GUIDE_OFFSETS)
+        require(state.playlistHours in PLAYLIST_PERIODS && state.guideHours in GUIDE_PERIODS)
+        require(state.osdSeconds in OSD_SECONDS && state.subtitlePercent in SUBTITLE_SIZES)
+        require(state.startSection == null || state.startSection in START_SECTIONS)
         require(state.resume.values.all { it >= 0 })
         return state.copy(
             playlists = state.playlists.map { it.copy(loadedAt = 0, channelCount = 0, error = "") },

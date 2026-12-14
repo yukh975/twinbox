@@ -3,6 +3,8 @@ package net.yukh.twinbox.ui.player
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
 import android.util.Log
+import android.os.SystemClock
+import net.yukh.twinbox.ui.settings.ChoiceScreen
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -74,11 +76,13 @@ import net.yukh.twinbox.data.iptvBufferSeconds
 import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.Share
 import net.yukh.twinbox.data.resumeKey
+import net.yukh.twinbox.data.FileBehavior
 import net.yukh.twinbox.iptv.TvChannel
 import net.yukh.twinbox.iptv.hhmm
 import net.yukh.twinbox.net.NetworkMedia
 import net.yukh.twinbox.net.SmbProxy
 import net.yukh.twinbox.smb.SmbClient
+import net.yukh.twinbox.smb.orderedBy
 import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.isTvDevice
 import net.yukh.twinbox.ui.common.tvSafeAreaPadding
@@ -86,11 +90,12 @@ import net.yukh.twinbox.ui.common.requestWhenReady
 import net.yukh.twinbox.ui.iptv.ALL_CHANNELS
 import net.yukh.twinbox.ui.iptv.channelsInGroup
 import net.yukh.twinbox.iptv.isAdult
+import net.yukh.twinbox.iptv.previousPlayable
 import net.yukh.twinbox.ui.settings.VideoViewModeScreen
 import net.yukh.twinbox.ui.theme.Accent
 import net.yukh.twinbox.ui.theme.TextMain
 
-private const val OSD_TIMEOUT = 6_000L
+
 private const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Twinbox/1.0"
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -118,8 +123,8 @@ fun PlayerScreen(
     val phone = !isTvDevice()
     val rtsp = networkMedia?.url?.startsWith("rtsp:", ignoreCase = true) == true
     val stopInBackground = rtsp || (!phone && (channelId != null || networkMedia != null))
-    LaunchedEffect(channel?.id) {
-        channel?.takeIf { !it.isAdult() }?.let { repo.addRecentChannel(it.name) }
+    val previousChannel = remember(channel, channels, state.recentChannels) {
+        channel?.let { channels.previousPlayable(it, state.recentChannels) }
     }
 
     var osd by remember { mutableStateOf(true) }
@@ -140,7 +145,7 @@ fun PlayerScreen(
     var currentSubs by remember { mutableIntStateOf(-1) }
 
     val resumeAt = remember(shareId, smbPath) { repo.resumePosition(shareId, smbPath) }
-    var startChoice by remember(shareId, smbPath) { mutableStateOf(shareId != null && resumeAt > 0) }
+    var startChoice by remember(shareId, smbPath) { mutableStateOf(shareId != null && resumeAt > 0 && state.fileBehavior == FileBehavior.ASK) }
 
     var neighbors by remember(share, smbPath) { mutableStateOf<Pair<String?, String?>>(null to null) }
     LaunchedEffect(share, smbPath) {
@@ -149,7 +154,7 @@ fun PlayerScreen(
         val items = SmbClient.cached(share, dir) ?: runCatching { SmbClient.list(share, dir) }.getOrNull()
             ?: return@LaunchedEffect
         val current = items.firstOrNull { it.path == smbPath } ?: return@LaunchedEffect
-        val files = items.filter { it.isPlayable && it.isVideo == current.isVideo }
+        val files = items.orderedBy(state.smbOrder).filter { it.isPlayable && it.isVideo == current.isVideo }
         val index = files.indexOf(current)
         if (index >= 0) neighbors = files.getOrNull(index - 1)?.path to files.getOrNull(index + 1)?.path
     }
@@ -180,7 +185,11 @@ fun PlayerScreen(
                 AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
                 AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION,
             ),
-        ).apply { setParameters(buildUponParameters().clearViewportSizeConstraints()) }
+        ).apply {
+            val params = buildUponParameters().clearViewportSizeConstraints()
+            if (state.preferredAudio.isNotBlank()) params.setPreferredAudioLanguage(state.preferredAudio)
+            setParameters(params)
+        }
         ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
             .setTrackSelector(selector)
             .setBandwidthMeter(
@@ -252,6 +261,7 @@ fun PlayerScreen(
         error = ""
         unavailable = false
         if (networkMedia != null) started = false
+        reconnects = 0
         attempt++
         val http: androidx.media3.datasource.DataSource.Factory =
             if (share != null) net.yukh.twinbox.net.LenientHttpDataSource.Factory(UA)
@@ -273,7 +283,11 @@ fun PlayerScreen(
                 }
                 else -> ProgressiveMediaSource.Factory(ds).createMediaSource(media)
             }
-            exo.setMediaSource(source)
+            if (share != null && resumeAt > 0 && attempt == 1 && state.fileBehavior == FileBehavior.RESUME) {
+                exo.setMediaSource(source, resumeAt)
+            } else {
+                exo.setMediaSource(source)
+            }
             exo.prepare()
         }.onFailure {
             error = it.message?.takeUnless { networkMedia != null } ?: appText(R.string.could_not_start_playback)
@@ -310,6 +324,7 @@ fun PlayerScreen(
                     for (i in 0 until tg.length) {
                         val f = tg.getFormat(i)
                         val audio = type == C.TRACK_TYPE_AUDIO
+                        if (audio && g.isTrackSelected(i)) currentAudio = audioN
                         val n = if (audio) ++audioN else ++subsN
                         val lang = f.language?.takeUnless { it.equals("und", true) }
                         val label = (if (audio) appText(R.string.audio) else appText(R.string.subtitles)) + (f.label ?: lang ?: appText(R.string.track_1_s, n))
@@ -332,6 +347,7 @@ fun PlayerScreen(
                         "video=${format?.width}x${format?.height} bitrate=${format?.bitrate}")
                 }
                 if (state == Player.STATE_READY) {
+                    if (!started && channel != null && !channel.isAdult()) repo.addRecentChannel(channel)
                     started = true
                     reconnects = 0
                 }
@@ -353,7 +369,7 @@ fun PlayerScreen(
                     unavailable = true
                     return
                 }
-                if (isTv && reconnects < 5) {
+                if (isTv && reconnects < repo.state.value.reconnectAttempts) {
                     reconnects++
                     scope.launch {
                         delay(1_000L * reconnects)
@@ -384,7 +400,19 @@ fun PlayerScreen(
     var rootFocused by remember { mutableStateOf(false) }
     var barFocused by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var viewModesOpen by remember { mutableStateOf(false) }
+    var timerOpen by remember { mutableStateOf(false) }
+    var scaleOpen by remember { mutableStateOf(false) }
+    val playerOptionsOpen = timerOpen || scaleOpen
+    var deadline by remember { mutableLongStateOf(repo.sleepDeadlineMs.takeIf { it > SystemClock.elapsedRealtime() } ?: 0L) }
+    LaunchedEffect(deadline) {
+        if (deadline == 0L) return@LaunchedEffect
+        delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        if (repo.sleepDeadlineMs == deadline) {
+            repo.sleepDeadlineMs = 0L
+            savePosition()
+            stopLivePlayback()
+        }
+    }
     var keyTick by remember { mutableIntStateOf(0) }
     var backEaten by remember { mutableStateOf(false) }
     var okHeld by remember { mutableStateOf(false) }
@@ -405,7 +433,8 @@ fun PlayerScreen(
     }
 
     fun closeViewModes() {
-        viewModesOpen = false
+        timerOpen = false
+        scaleOpen = false
         barFocused = false
         menu = false
         osd = false
@@ -413,9 +442,9 @@ fun PlayerScreen(
 
     LaunchedEffect(menu) { if (menu) playFocus.requestWhenReady() }
 
-    LaunchedEffect(osd, menu, listOpen, startChoice, barFocused, keyTick, viewModesOpen) {
-        if (osd && !listOpen && !startChoice && !barFocused && !viewModesOpen) {
-            delay(OSD_TIMEOUT)
+    LaunchedEffect(osd, menu, listOpen, startChoice, barFocused, keyTick, playerOptionsOpen) {
+        if (osd && !listOpen && !startChoice && !barFocused && !playerOptionsOpen) {
+            delay(state.osdSeconds * 1000L)
             closeMenu()
             osd = false
         }
@@ -545,9 +574,9 @@ fun PlayerScreen(
         osd = true
     }
 
-    LaunchedEffect(listOpen, startChoice, error.isBlank(), viewModesOpen) {
+    LaunchedEffect(listOpen, startChoice, error.isBlank(), playerOptionsOpen) {
         when {
-            listOpen || startChoice || viewModesOpen -> Unit
+            listOpen || startChoice || playerOptionsOpen -> Unit
             error.isNotBlank() -> { menu = false; retryFocus.requestWhenReady() }
             else -> focusRoot.requestWhenReady()
         }
@@ -555,7 +584,7 @@ fun PlayerScreen(
 
     BackHandler {
         when {
-            viewModesOpen -> closeViewModes()
+            playerOptionsOpen -> closeViewModes()
             pendingSkip != null -> pendingSkip = null
             listOpen -> listOpen = false
             barFocused -> runCatching { focusRoot.requestFocus() }
@@ -573,10 +602,10 @@ fun PlayerScreen(
             .focusable()
             .onPreviewKeyEvent { e ->
                 // Compose тратит BACK на увод фокуса с кнопки меню, и BackHandler его не видит.
-                if (e.key == Key.Back && (menu || backEaten || viewModesOpen)) {
+                if (e.key == Key.Back && (menu || backEaten || playerOptionsOpen)) {
                     if (e.type == KeyEventType.KeyDown) {
                         backEaten = true
-                        if (viewModesOpen) {
+                        if (playerOptionsOpen) {
                             closeViewModes()
                         } else {
                             closeMenu()
@@ -587,7 +616,7 @@ fun PlayerScreen(
                     }
                     return@onPreviewKeyEvent true
                 }
-                if (viewModesOpen) return@onPreviewKeyEvent false
+                if (playerOptionsOpen) return@onPreviewKeyEvent false
                 if (e.type == KeyEventType.KeyDown) {
                     keyTick++
                     val media = !startChoice && when (e.key) {
@@ -623,6 +652,10 @@ fun PlayerScreen(
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 // Удержание стрелки на канале — автоповтор, и каналы пролетали бы пачкой.
                 if (isTv && e.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
+                if (e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_LAST_CHANNEL && previousChannel != null) {
+                    onSwitchChannel(previousChannel)
+                    return@onPreviewKeyEvent true
+                }
                 when (e.key) {
                     Key.DirectionLeft -> { if (isTv) switchChannel(-1) else step(-1); true }
                     Key.DirectionRight -> { if (isTv) switchChannel(+1) else step(1); true }
@@ -649,14 +682,14 @@ fun PlayerScreen(
                 }
             },
     ) {
-        VideoSurface(exo, playing, videoSize, state.videoViewMode)
+        VideoSurface(exo, playing, videoSize, state.videoViewMode, state.subtitlePercent, state.subtitleColor)
         // Жесты по видео (под OSD): тап — показать/скрыть, двойной — выход.
         // На телефоне в эфире: долгий тап — список, горизонтальный свайп — канал±.
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(listOpen, startChoice, error, isTv, phone, viewModesOpen) {
-                    if (listOpen || startChoice || viewModesOpen || error.isNotBlank()) return@pointerInput
+                .pointerInput(listOpen, startChoice, error, isTv, phone, playerOptionsOpen) {
+                    if (listOpen || startChoice || playerOptionsOpen || error.isNotBlank()) return@pointerInput
                     detectTapGestures(
                         onDoubleTap = {
                             runCatching { savePosition() }
@@ -677,8 +710,8 @@ fun PlayerScreen(
                         },
                     )
                 }
-                .pointerInput(listOpen, startChoice, error, isTv, phone, viewModesOpen) {
-                    if (!phone || !isTv || listOpen || startChoice || viewModesOpen || error.isNotBlank()) return@pointerInput
+                .pointerInput(listOpen, startChoice, error, isTv, phone, playerOptionsOpen) {
+                    if (!phone || !isTv || listOpen || startChoice || playerOptionsOpen || error.isNotBlank()) return@pointerInput
                     var total = 0f
                     detectHorizontalDragGestures(
                         onDragEnd = {
@@ -706,7 +739,7 @@ fun PlayerScreen(
             }
         }
 
-        if (!phone && isTv && osd && !listOpen && !viewModesOpen && error.isBlank()) {
+        if (!phone && isTv && osd && !listOpen && !playerOptionsOpen && error.isBlank()) {
             FlowRow(
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -722,7 +755,7 @@ fun PlayerScreen(
             ) {
                 PillButton(
                     appText(R.string.video_view_mode),
-                    { viewModesOpen = true },
+                    { scaleOpen = true },
                     focusRequester = viewModeFocus,
                 )
                 channel?.let { current ->
@@ -730,6 +763,10 @@ fun PlayerScreen(
                         appText(if (current.name in state.favoriteChannels) R.string.remove_from_favorites else R.string.add_to_favorites),
                         { repo.toggleFavoriteChannel(current.name) },
                     )
+                }
+                PillButton(appText(R.string.sleep_timer), { timerOpen = true })
+                previousChannel?.let { previous ->
+                    PillButton(appText(R.string.previous_channel), { onSwitchChannel(previous) })
                 }
                 if (audioCount > 1) {
                     TrackSwitchBar(tracks, currentAudio, currentSubs, null, ::pickTrack, subtitles = false)
@@ -758,7 +795,17 @@ fun PlayerScreen(
             )
         }
 
-        if (osd && !listOpen && !startChoice && !viewModesOpen && error.isBlank()) {
+        if (osd && !listOpen && !startChoice && !playerOptionsOpen && error.isBlank()) {
+            val displayedQuality = if (state.showStreamInfo && !stoppedForStandby) {
+                var details by remember(exo) { mutableStateOf(streamDetails(exo)) }
+                LaunchedEffect(exo) {
+                    while (true) {
+                        delay(1_000)
+                        details = streamDetails(exo)
+                    }
+                }
+                details
+            } else quality
             val shownPosition = pendingSkip?.target(durationMs) ?: positionMs
             val program = channel?.let { epg.now(net.yukh.twinbox.iptv.M3u.epgKeys(it)) }
             val epgLine = program?.let { "${it.start.hhmm()}–${it.stop.hhmm()}  ${it.title}" }.orEmpty()
@@ -775,7 +822,7 @@ fun PlayerScreen(
                         else -> share?.name.orEmpty()
                     },
                     logoUrl = channel?.logo.orEmpty(),
-                    quality = quality,
+                    quality = displayedQuality,
                     playing = playing,
                     isLive = isTv,
                     positionMs = shownPosition,
@@ -802,12 +849,14 @@ fun PlayerScreen(
                         exo.seekTo(ms)
                         osd = true
                     },
+                    onLastChannel = previousChannel?.let { previous -> { onSwitchChannel(previous) } },
                     onPrevChannel = { switchChannel(-1) },
                     onNextChannel = { switchChannel(+1) },
                     onChannelList = { listOpen = true },
                     favorite = channel?.name in state.favoriteChannels,
                     onToggleFavorite = channel?.let { current -> { repo.toggleFavoriteChannel(current.name) } },
-                    onViewMode = { viewModesOpen = true },
+                    onViewMode = { scaleOpen = true },
+                    onTimer = { timerOpen = true },
                     onPickTrack = ::pickTrack,
                 )
             } else {
@@ -819,7 +868,7 @@ fun PlayerScreen(
                     playing = playing,
                     epgText = epgLine,
                     epgDesc = program?.desc.orEmpty(),
-                    quality = quality,
+                    quality = if (isTv || state.showStreamInfo) displayedQuality else "",
                 )
                 if (!isTv) {
                     FileControls(
@@ -838,7 +887,8 @@ fun PlayerScreen(
                         onStop = onExit,
                         onForward = { step(1) },
                         onPickTrack = ::pickTrack,
-                        onViewMode = { viewModesOpen = true },
+                        onViewMode = { scaleOpen = true },
+                        onTimer = { timerOpen = true },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .onPreviewKeyEvent { e ->
@@ -864,7 +914,21 @@ fun PlayerScreen(
             )
         }
 
-        if (viewModesOpen) {
+        if (timerOpen) {
+            Box(Modifier.fillMaxSize().tvSafeAreaPadding()) {
+                val remaining = ((deadline - SystemClock.elapsedRealtime() + 59_999) / 60_000).coerceAtLeast(0)
+                val title = appText(R.string.sleep_timer) + if (remaining > 0) " · " + appText(R.string.timer_left, remaining) else ""
+                ChoiceScreen(title, listOf(0, 15, 30, 60, 90, 120), 0,
+                    label = { if (it == 0) appText(R.string.off) else appText(R.string.timer_minutes, it) },
+                    showSelection = false,
+                ) { minutes ->
+                    deadline = if (minutes == 0) 0L else SystemClock.elapsedRealtime() + minutes * 60_000L
+                    repo.sleepDeadlineMs = deadline
+                    closeViewModes()
+                }
+            }
+        }
+        if (scaleOpen) {
             Box(Modifier.fillMaxSize().tvSafeAreaPadding()) {
                 VideoViewModeScreen(state.videoViewMode) { mode ->
                     repo.setVideoViewMode(mode)
@@ -910,6 +974,16 @@ internal fun qualityClass(w: Int, h: Int) = when {
     w >= 1900 || h >= 1000 -> "Full HD"
     w >= 1200 || h >= 700 -> "HD"
     else -> "SD"
+}
+
+private fun streamDetails(exo: ExoPlayer): String {
+    val codec = when (val mime = exo.videoFormat?.sampleMimeType ?: exo.audioFormat?.sampleMimeType) {
+        "video/avc" -> "H.264"
+        "video/hevc" -> "H.265"
+        else -> mime?.substringAfter('/')?.uppercase()
+    }
+    val buffered = appText(R.string.buffered_time, exo.totalBufferedDuration.coerceAtLeast(0) / 1000.0)
+    return listOfNotNull(streamQuality(exo).ifBlank { null }, codec, buffered).joinToString(" · ")
 }
 
 private fun streamQuality(exo: ExoPlayer): String {

@@ -23,6 +23,18 @@ internal fun String.isAdultGroup() = adultGroup.containsMatchIn(this)
 
 internal fun TvChannel.isAdult() = group.isAdultGroup()
 
+internal fun List<TvChannel>.previousPlayable(current: TvChannel, history: List<String>): TvChannel? {
+    if (current.isAdult()) return null
+    return history.asSequence().filter { it != current.name }
+        .mapNotNull { name -> firstOrNull { it.name == name && !it.isAdult() } }
+        .firstOrNull()
+}
+
+internal fun List<TvChannel>.lastPlayable(name: String, id: String?): TvChannel? {
+    val matches = filter { it.name == name && !it.isAdult() }
+    return matches.firstOrNull { it.id == id } ?: matches.singleOrNull()
+}
+
 data class ParseResult(
     val channels: List<TvChannel>,
     /** x-tvg-url / url-tvg — удалённый XMLTV */

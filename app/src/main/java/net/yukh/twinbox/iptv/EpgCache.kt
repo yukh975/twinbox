@@ -12,6 +12,9 @@ import java.util.zip.GZIPOutputStream
 class EpgCache(dir: File) {
     private val file = File(dir, "guide-v1.gz")
 
+    val bytes get() = file.length()
+    fun clear() { check(!file.exists() || file.delete()) }
+
     fun key(sources: List<String>, playlists: List<String>): String {
         val bytes = (sources + "" + playlists).joinToString("\u0000").toByteArray()
         return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -35,7 +38,7 @@ class EpgCache(dir: File) {
                     val rows = ArrayList<Program>()
                     repeat(count) {
                         val p = Program(input.readLong(), input.readLong(), input.readUTF(), input.readUTF())
-                        if (p.stop > now) rows.add(p)
+                        if (p.stop > now - 3 * 3600_000L) rows.add(p)
                     }
                     if (rows.isNotEmpty()) channels[id] = rows
                 }

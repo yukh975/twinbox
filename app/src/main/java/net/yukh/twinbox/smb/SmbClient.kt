@@ -15,11 +15,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import net.yukh.twinbox.data.Share
+import net.yukh.twinbox.data.SmbOrder
 import java.io.InputStream
 import java.io.IOException
 import java.util.Properties
 
-/** Элемент каталога SMB. */
+// SmbClient already returns natural name order. Stable sorting preserves it for ties.
+internal fun List<SmbItem>.orderedBy(order: SmbOrder): List<SmbItem> =
+    when (order) {
+        SmbOrder.NAME -> this
+        SmbOrder.DATE -> sortedWith(compareByDescending<SmbItem> { it.isDir }.thenByDescending { it.mtime })
+        SmbOrder.SIZE -> sortedWith(compareByDescending<SmbItem> { it.isDir }.thenByDescending { it.size })
+    }
+
 data class SmbItem(
     val name: String,
     val path: String,

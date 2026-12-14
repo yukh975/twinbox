@@ -16,11 +16,27 @@ data class Program(val start: Long, val stop: Long, val title: String, val desc:
 class Epg(
     val channels: Map<String, List<Program>>,
     val loadedAt: Long = System.currentTimeMillis(),
+    private val offsetMs: Long = 0,
 ) {
-    fun now(channelKeys: Collection<String>, at: Long = System.currentTimeMillis()): Program? =
-        channelKeys.firstNotNullOfOrNull { key -> programs(key).firstOrNull { at in it.start until it.stop } }
+    // Keep a single unshifted cache. Changing the offset does not reload XMLTV.
+    fun shifted(minutes: Int) = Epg(channels, loadedAt, minutes * 60_000L)
 
-    fun programs(channelKey: String): List<Program> = channels[channelKey.lowercase().trim()].orEmpty()
+    private fun Program.displayTime() = if (offsetMs == 0L) this
+        else copy(start = start + offsetMs, stop = stop + offsetMs)
+
+    private fun raw(key: String) = channels[key.lowercase().trim()].orEmpty()
+
+    fun now(channelKeys: Collection<String>, at: Long = System.currentTimeMillis()): Program? =
+        channelKeys.firstNotNullOfOrNull { key -> raw(key).firstOrNull { at - offsetMs in it.start until it.stop }?.displayTime() }
+
+    fun programs(channelKey: String): List<Program> {
+        val rows = raw(channelKey)
+        if (offsetMs == 0L || rows.isEmpty()) return rows
+        return object : AbstractList<Program>() {
+            override val size get() = rows.size
+            override fun get(index: Int) = rows[index].displayTime()
+        }
+    }
 
     /** Текущая передача и всё, что ещё не закончилось. Первый подходящий ключ канала. */
     fun lineup(channelKeys: Collection<String>, at: Long = System.currentTimeMillis()): List<Program> {
@@ -52,8 +68,8 @@ class Epg(
             keys: Set<String> = emptySet(),
             at: Long = System.currentTimeMillis(),
         ): Epg {
-            val from = at - 3600_000L
-            val until = at + 12 * 3600_000L
+            val from = at - 3 * 3600_000L
+            val until = at + 15 * 3600_000L
             val parser = Xml.newPullParser()
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
             parser.setInput(input, null)
