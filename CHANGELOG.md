@@ -4,6 +4,14 @@
 
 [README](README.md)
 
+## 26.12.14.117 — Playback, home screen and storage controls
+
+- Start on a chosen screen or play the last eligible IPTV channel. Hide unused sections, return to the previous channel and set a sleep timer.
+- Set reconnection attempts, separate playlist and guide refresh intervals, and a guide time offset. Show stream details and buffered seconds during playback.
+- Resume up to ten unfinished SMB videos from Home. Sort folders and files by name, modification date or size and choose how to reopen files.
+- Choose a preferred audio language, subtitle size and color, controls timeout and exit confirmation.
+- Check free space and clear TV guide data, channel logos, SMB metadata or viewing history separately.
+
 ## 26.12.11.116 — Stable audio-track button position
 
 - File-player controls have fixed widths and reserved caption space. Switching audio languages no longer moves the audio button sideways.
