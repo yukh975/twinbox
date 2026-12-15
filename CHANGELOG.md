@@ -4,6 +4,13 @@
 
 [README](README.md)
 
+## 26.12.15.119 — IPTV startup and SMB previews
+
+- Full HD and 4K IPTV channels normally start when half the selected buffer is ready. SD and HD keep their quick start. A single compact indicator shows startup progress and warns below 10% during playback without pausing the channel.
+- Pause live TV to build up the buffer. Playback keeps downloading new segments. During long pauses Twinbox can move the pause point forward if older segments expire.
+- Continue watching keeps the SMB preview when the player saves the position again on exit.
+- On phones, all video sources open in landscape with system bars hidden. Swipe from the edge to reveal them. Tap the video for controls, including live pause and the ⓘ stream info button. Resolution, codec and buffered time appear below the title when available. The channel logo, title, description and stream details share one dark panel. The top buttons are farther apart, and Back closes the video view mode or sleep timer menu without changing settings.
+
 ## 26.12.15.118 — IPTV buffering, focus and Continue watching
 
 - Twinbox can use the full available HLS window for 45- and 60-second buffers without waiting for it to fill before playback. Stream details show the actual buffered time.
