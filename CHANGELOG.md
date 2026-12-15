@@ -4,6 +4,12 @@
 
 [README](README.md)
 
+## 26.12.15.118 — IPTV buffering, focus and Continue watching
+
+- Twinbox can use the full available HLS window for 45- and 60-second buffers without waiting for it to fill before playback. Stream details show the actual buffered time.
+- Returning from a screen or the player restores focus to the item you opened.
+- Continue watching shows one unfinished SMB video with its folder, position and a cached frame when available. Starting a file clears the card and preview. Other saved positions remain available in SMB.
+
 ## 26.12.14.117 — Playback, home screen and storage controls
 
 - Start on a chosen screen or play the last eligible IPTV channel. Hide unused sections, return to the previous channel and set a sleep timer.
