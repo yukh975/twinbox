@@ -1,6 +1,11 @@
 package net.yukh.twinbox.ui.common
 
 import android.app.UiModeManager
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -135,4 +140,20 @@ suspend fun FocusRequester.requestWhenReady(): Boolean {
 @Composable
 fun AutoFocus(requester: FocusRequester, vararg keys: Any?) {
     LaunchedEffect(*keys) { requester.requestWhenReady() }
+}
+
+/** Resolve the current row on return, even if a recent item has moved. */
+@Composable
+internal fun RestoreListFocus(list: LazyListState, index: Int, focus: FocusRequester, vararg keys: Any?) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val current by rememberUpdatedState(index)
+    LaunchedEffect(lifecycle, list, *keys) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val row = current
+            if (row >= 0) {
+                if (list.layoutInfo.visibleItemsInfo.none { it.index == row }) list.scrollToItem(row)
+                focus.requestWhenReady()
+            }
+        }
+    }
 }

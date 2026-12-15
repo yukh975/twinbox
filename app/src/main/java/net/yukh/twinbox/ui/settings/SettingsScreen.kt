@@ -8,7 +8,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import net.yukh.twinbox.ui.common.requestWhenReady
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -68,10 +74,36 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
     val language = AppLanguage.current(LocalContext.current)
     val state by repo.state.collectAsStateWithLifecycle()
     val sync by repo.sync.collectAsStateWithLifecycle()
-    val firstFocus = remember { FocusRequester() }
+    val list = rememberLazyListState()
+    val focus = remember { FocusRequester() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var returnRoute by rememberSaveable { mutableStateOf(Routes.LANGUAGE) }
+    var indexWithoutPlaylists by rememberSaveable { mutableStateOf(0) }
     var armed by remember { mutableStateOf<String?>(null) }
     val loadedAt = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
-    AutoFocus(firstFocus)
+    // Restore after the child has released focus, including a quick Back during animation.
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val route = returnRoute
+            if (list.layoutInfo.visibleItemsInfo.none { it.key == route }) {
+                val count = if (route == Routes.LANGUAGE) 0 else repo.state.value.playlists.size
+                list.scrollToItem((indexWithoutPlaylists + count).coerceAtLeast(0))
+            }
+            focus.requestWhenReady()
+        }
+    }
+
+    fun LazyListScope.destination(route: String, title: Int, subtitle: String = "") {
+        item(key = route) {
+            SettingsRow(appText(title), subtitle, focusRequester = focus.takeIf { route == returnRoute }) {
+                val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == route }
+                val count = if (route == Routes.LANGUAGE) 0 else state.playlists.size
+                indexWithoutPlaylists = (row?.index ?: 0) - count
+                returnRoute = route
+                nav.navigate(route)
+            }
+        }
+    }
     LaunchedEffect(armed) {
         if (armed != null) {
             delay(4_000)
@@ -82,17 +114,14 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
     ScreenScaffold(appText(R.string.settings)) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
+            state = list,
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(bottom = 48.dp),
         ) {
-            item {
-                SettingsRow(appText(R.string.app_language), appText(language.labelRes), focusRequester = firstFocus) {
-                    nav.navigate(Routes.LANGUAGE)
-                }
-            }
+            destination(Routes.LANGUAGE, R.string.app_language, appText(language.labelRes))
 
             item { SectionTitle("IPTV") }
-            items(state.playlists, key = { it.id }) { pl ->
+            items(state.playlists, key = { "playlist:${it.id}" }) { pl ->
                 val confirm = armed == pl.id
                 SettingsRow(
                     title = pl.name,
@@ -112,9 +141,7 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
                     }
                 }
             }
-            item {
-                SettingsRow(appText(R.string.add_playlist)) { nav.navigate(Routes.ADD_PLAYLIST) }
-            }
+            destination(Routes.ADD_PLAYLIST, R.string.add_playlist)
             item {
                 SettingsRow(
                     appText(R.string.refresh_playlists_and_guide),
@@ -128,13 +155,9 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
                     onClick = refreshAll,
                 )
             }
-            item {
-                SettingsRow(appText(R.string.program_guide), state.epgUrl.ifBlank { appText(R.string.from_the_playlists_x_tvg_url) }) { nav.navigate(Routes.EPG) }
-            }
+            destination(Routes.EPG, R.string.program_guide, state.epgUrl.ifBlank { appText(R.string.from_the_playlists_x_tvg_url) })
 
-            item {
-                SettingsRow(appText(R.string.iptv_buffer), appText(R.string.label_1_s_s, state.iptvBufferSeconds())) { nav.navigate(Routes.IPTV_BUFFER) }
-            }
+            destination(Routes.IPTV_BUFFER, R.string.iptv_buffer, appText(R.string.label_1_s_s, state.iptvBufferSeconds()))
 
             item {
                 SettingsRow(
@@ -148,55 +171,37 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
                     repo.setAutoPlayLast(!state.autoPlayLast)
                 }
             }
-            item { SettingsRow(appText(R.string.iptv_options)) { nav.navigate(Routes.IPTV_OPTIONS) } }
+            destination(Routes.IPTV_OPTIONS, R.string.iptv_options)
             item { SectionTitle(appText(R.string.smb_shares)) }
-            item {
-                SettingsRow(
-                    appText(R.string.network),
-                    smbCounts(state.servers.size, state.favoriteFolders().size),
-                ) { nav.navigate(Routes.SMB) }
-            }
-            item { SettingsRow(appText(R.string.add_server)) { nav.navigate(Routes.ADD_SERVER) } }
+            destination(Routes.SMB, R.string.network, smbCounts(state.servers.size, state.favoriteFolders().size))
+            destination(Routes.ADD_SERVER, R.string.add_server)
 
-            item {
-                SettingsRow(appText(R.string.smb_sort), sortLabel(state.smbOrder)) { nav.navigate(Routes.SMB_SORT) }
-            }
-            item { SettingsRow(appText(R.string.file_behavior), behaviorLabel(state.fileBehavior)) { nav.navigate(Routes.FILE_BEHAVIOR) } }
+            destination(Routes.SMB_SORT, R.string.smb_sort, sortLabel(state.smbOrder))
+            destination(Routes.FILE_BEHAVIOR, R.string.file_behavior, behaviorLabel(state.fileBehavior))
             item { SectionTitle(appText(R.string.player)) }
-            item { SettingsRow(appText(R.string.player_appearance)) { nav.navigate(Routes.APPEARANCE) } }
-            item {
-                SettingsRow(appText(R.string.preferred_audio), audioLabel(state.preferredAudio)) { nav.navigate(Routes.AUDIO_LANGUAGE) }
-            }
+            destination(Routes.APPEARANCE, R.string.player_appearance)
+            destination(Routes.AUDIO_LANGUAGE, R.string.preferred_audio, audioLabel(state.preferredAudio))
             item {
                 SettingsRow(appText(R.string.stream_info), checked = state.showStreamInfo) {
                     repo.setStreamInfo(!state.showStreamInfo)
                 }
             }
-            item {
-                SettingsRow(appText(R.string.video_view_mode), videoViewModeLabel(state.videoViewMode)) {
-                    nav.navigate(Routes.VIDEO_VIEW_MODE)
-                }
-            }
+            destination(Routes.VIDEO_VIEW_MODE, R.string.video_view_mode, videoViewModeLabel(state.videoViewMode))
             item {
                 SettingsRow(
                     appText(R.string.when_a_file_ends),
                     if (state.autoNext) appText(R.string.play_the_next_file_in_the) else appText(R.string.return_to_the_file_list),
                 ) { repo.setAutoNext(!state.autoNext) }
             }
-            item {
-                SettingsRow(
-                    appText(R.string.smb_file_buffer),
-                    appText(R.string.label_1_s_s, state.bufferSec),
-                ) { nav.navigate(Routes.SMB_BUFFER) }
-            }
+            destination(Routes.SMB_BUFFER, R.string.smb_file_buffer, appText(R.string.label_1_s_s, state.bufferSec))
 
             item { SectionTitle(appText(R.string.home_title)) }
-            item { SettingsRow(appText(R.string.startup_section), startLabel(state.visibleStart())) { nav.navigate(Routes.START_SECTION) } }
+            destination(Routes.START_SECTION, R.string.startup_section, startLabel(state.visibleStart()))
             item { SettingsRow(appText(R.string.exit_confirm), checked = state.confirmExit) { repo.setConfirmExit(!state.confirmExit) } }
-            item { SettingsRow(appText(R.string.home_sections)) { nav.navigate(Routes.HOME_SECTIONS) } }
+            destination(Routes.HOME_SECTIONS, R.string.home_sections)
             item { SectionTitle(appText(R.string.data)) }
-            item { SettingsRow(appText(R.string.storage_title)) { nav.navigate(Routes.STORAGE) } }
-            item { SettingsRow(appText(R.string.backup), appText(R.string.cloud_backup_code_or_file)) { nav.navigate(Routes.BACKUP) } }
+            destination(Routes.STORAGE, R.string.storage_title)
+            destination(Routes.BACKUP, R.string.backup, appText(R.string.cloud_backup_code_or_file))
         }
     }
 }
@@ -408,8 +413,8 @@ internal class NumberOption(
 
 @Composable
 internal fun NumberSettings(title: Int, options: List<NumberOption>) {
-    var selected by remember { mutableStateOf<Int?>(null) }
-    var last by remember { mutableStateOf(options.first().title) }
+    var selected by rememberSaveable { mutableStateOf<Int?>(null) }
+    var last by rememberSaveable { mutableStateOf(options.first().title) }
     val current = options.firstOrNull { it.title == selected }
     if (current != null) {
         androidx.activity.compose.BackHandler { selected = null }
@@ -420,10 +425,11 @@ internal fun NumberSettings(title: Int, options: List<NumberOption>) {
         return
     }
     val focus = remember { FocusRequester() }
-    AutoFocus(focus)
+    val list = rememberLazyListState()
+    net.yukh.twinbox.ui.common.RestoreListFocus(list, options.indexOfFirst { it.title == last }, focus)
     ScreenScaffold(appText(title)) {
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad())) {
-            items(options) { option ->
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad()), state = list) {
+            items(options, key = { it.title }) { option ->
                 SettingsRow(appText(option.title), option.label(option.current),
                     focusRequester = focus.takeIf { option.title == last }) {
                     last = option.title

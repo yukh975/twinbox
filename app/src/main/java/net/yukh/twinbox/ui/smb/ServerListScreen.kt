@@ -51,7 +51,11 @@ import net.yukh.twinbox.data.favoriteFolders
 import net.yukh.twinbox.data.smbCounts
 import net.yukh.twinbox.data.Server
 import net.yukh.twinbox.data.isOn
-import net.yukh.twinbox.ui.common.AutoFocus
+import net.yukh.twinbox.ui.common.RestoreListFocus
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.lazy.rememberLazyListState
 import net.yukh.twinbox.ui.common.EmptyState
 import net.yukh.twinbox.ui.common.FocusBg
 import net.yukh.twinbox.ui.common.FocusRow
@@ -74,7 +78,11 @@ fun ServerListScreen(
     val firstFocus = remember { FocusRequester() }
     val pad = screenContentPad()
     val tv = isTvDevice()
-    if (state.servers.isNotEmpty()) AutoFocus(firstFocus, state.servers.size)
+    var opened by rememberSaveable { mutableStateOf("") }
+    val servers = state.servers.sortedByDescending { it.lastUsed }
+    val list = rememberLazyListState()
+    val selected = servers.indexOfFirst { it.id == opened }.coerceAtLeast(0)
+    if (servers.isNotEmpty()) RestoreListFocus(list, selected, firstFocus)
 
     Column(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
@@ -98,10 +106,13 @@ fun ServerListScreen(
                     hint = appText(R.string.add_a_server_in_settings),
                 )
             } else {
-                LazyColumn(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(state.servers.sortedByDescending { it.lastUsed }, key = { _, it -> it.id }) { index, s ->
+                LazyColumn(Modifier.padding(horizontal = pad), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(servers, key = { _, it -> it.id }) { index, s ->
                         val sharesOfServer = state.shares.filter { it.isOn(s) && !it.share.endsWith('$') }
-                        ServerRow(s, sharesOfServer.size, if (index == 0) firstFocus else null) { onOpenServer(s) }
+                        ServerRow(s, sharesOfServer.size, if (index == selected) firstFocus else null) {
+                            opened = s.id
+                            onOpenServer(s)
+                        }
                     }
                     item { Spacer(Modifier.height(4.dp)) }
                 }

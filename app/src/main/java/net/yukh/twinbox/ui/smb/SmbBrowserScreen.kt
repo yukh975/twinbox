@@ -201,7 +201,7 @@ private fun BrowserScreen(
     fun closeMenu() {
         if (menuBusy) return
         menuItem = null
-        scope.launch { itemFocus.requestWhenReady() }
+        scope.launch { withFrameNanos { }; itemFocus.requestWhenReady() }
     }
 
     fun changeWatched(item: SmbItem, seen: Boolean) {
@@ -233,7 +233,7 @@ private fun BrowserScreen(
 
     fun closeDelete() {
         confirm = null
-        scope.launch { if (items.isNotEmpty()) itemFocus.requestWhenReady() }
+        scope.launch { withFrameNanos { }; if (items.isNotEmpty()) itemFocus.requestWhenReady() }
     }
 
     fun delete(item: SmbItem) {
@@ -257,16 +257,12 @@ private fun BrowserScreen(
     LaunchedEffect(path, reload) {
         val folder = path
         val saveLocation = rememberFolder
-        val played = repo.lastPlayed.takeIf { it.startsWith(share.id + "|") }?.substringAfter('|')
-        if (played != null && played.substringBeforeLast('/', "") == path) focusPath = played
-        repo.lastPlayed = ""
         suspend fun focusList() {
             when {
                 error.isNotBlank() -> retryFocus.requestWhenReady()
                 items.isNotEmpty() -> {
                     val index = items.indexOfFirst { it.path == focusPath }.coerceAtLeast(0)
-                    val first = listState.firstVisibleItemIndex
-                    if (index !in first..first + 6) listState.scrollToItem(index)
+                    if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
                     itemFocus.requestWhenReady()
                 }
             }
@@ -294,6 +290,7 @@ private fun BrowserScreen(
         }
         if (cached == null) {
             loading = false
+            withFrameNanos { }
             focusList()
         }
     }

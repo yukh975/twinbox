@@ -509,8 +509,9 @@ fun AppNavHost(
                 },
             )
         }
-        menuDestination(Routes.OPEN_LINK) {
-            OpenLinkScreen(onPlay = ::playNetworkMedia, onBack = { nav.popBackStack() })
+        menuDestination(Routes.OPEN_LINK) { entry ->
+            val draft = androidx.lifecycle.ViewModelProvider(entry)[net.yukh.twinbox.ui.network.LinkDraft::class.java]
+            OpenLinkScreen(draft, onPlay = ::playNetworkMedia, onBack = { nav.popBackStack() })
         }
         menuDestination(Routes.DLNA) {
             DlnaBrowserScreen(dlnaBrowser, onPlay = ::playNetworkMedia)

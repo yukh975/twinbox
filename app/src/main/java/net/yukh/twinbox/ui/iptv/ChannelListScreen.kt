@@ -174,15 +174,10 @@ fun ChannelListScreen(
     // Иначе requestFocus успевает попасть в строку, которой requester принадлежал до перекомпоновки.
     suspend fun afterRecompose() = repeat(2) { withFrameNanos { } }
 
-    LaunchedEffect(channels.isEmpty(), sync.running, state.playlists.isEmpty()) {
+    LaunchedEffect(channels.isEmpty(), channels.isEmpty() && sync.running, state.playlists.isEmpty()) {
         if (channels.isEmpty() && !sync.running && state.playlists.isEmpty()) {
             headerFocus.requestWhenReady()
             return@LaunchedEffect
-        }
-        val last = state.lastChannelKey
-        if (last != focusId && visible.any { it.id == last }) {
-            focusId = last
-            afterRecompose()
         }
         if (visible.isEmpty()) focusGroups() else focusChannels()
     }
@@ -190,6 +185,7 @@ fun ChannelListScreen(
     var okState by remember { mutableIntStateOf(OK_IDLE) }
 
     fun play(ch: TvChannel) {
+        focusId = ch.id.takeUnless { ch.isAdult() }
         // из «Недавних» стрелки в плеере листали бы список, который сам переставляется от каждого переключения
         repo.setChannelGroup(if (searching || current == RECENT_CHANNELS) ch.group else current)
         onPlay(ch)

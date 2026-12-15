@@ -112,8 +112,8 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
     }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
     var focusId by rememberSaveable { mutableStateOf<String?>(null) }
-    var origin by remember { mutableLongStateOf(alignHalfHour(System.currentTimeMillis()) - HALF_HOUR) }
-    var cursor by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var origin by rememberSaveable { mutableLongStateOf(alignHalfHour(System.currentTimeMillis()) - HALF_HOUR) }
+    var cursor by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
     var inFilter by remember { mutableStateOf(false) }
     val visible = remember(channels, favoritesOnly, state.favoriteChannels) {
         val favoriteNames = state.favoriteChannels.toSet()

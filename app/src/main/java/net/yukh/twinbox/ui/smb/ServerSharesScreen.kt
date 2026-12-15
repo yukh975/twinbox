@@ -66,6 +66,7 @@ fun ServerSharesScreen(
     val refreshFocus = remember { FocusRequester() }
     val editFocus = remember { FocusRequester() }
     val shareFocus = remember { FocusRequester() }
+    var editing by rememberSaveable { mutableStateOf(false) }
     var opened by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(server.host, server.domain, server.user, server.password, refresh) {
@@ -78,6 +79,7 @@ fun ServerSharesScreen(
     }
     LaunchedEffect(loading, error) {
         when {
+            editing -> editFocus.requestWhenReady()
             loading -> refreshFocus.requestWhenReady()
             error.isNotBlank() -> editFocus.requestWhenReady()
             shares.isNotEmpty() -> shareFocus.requestWhenReady()
@@ -102,8 +104,8 @@ fun ServerSharesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PillButton(appText(R.string.refresh), { refresh++ }, focusRequester = refreshFocus)
-                PillButton(appText(R.string.edit), onEdit, focusRequester = editFocus)
+                PillButton(appText(R.string.refresh), { editing = false; refresh++ }, focusRequester = refreshFocus)
+                PillButton(appText(R.string.edit), { editing = true; onEdit() }, focusRequester = editFocus)
                 PillButton(if (confirmDelete) appText(R.string.press_again_to_delete) else appText(R.string.delete), {
                     if (confirmDelete) {
                         repo.removeServer(server.id)
@@ -136,7 +138,7 @@ fun ServerSharesScreen(
                             openModifier = toHeader,
                             starModifier = toHeader,
                             favorite = id in state.favorites,
-                            onOpen = { opened = name; repo.rememberShare(server, name); onOpen(id) },
+                            onOpen = { editing = false; opened = name; repo.rememberShare(server, name); onOpen(id) },
                             onToggleFavorite = { repo.rememberShare(server, name); repo.toggleFavorite(id) },
                             focusRequester = if (index == focusIndex) shareFocus else null,
                         )

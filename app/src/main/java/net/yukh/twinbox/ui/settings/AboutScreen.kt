@@ -43,7 +43,9 @@ fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Uni
     val certificate = remember(updater) { updater.installedCertSha256().take(12) }
     val uriHandler = LocalUriHandler.current
     var projectQrUrl by remember { mutableStateOf<String?>(null) }
-    fun openProject(url: String) {
+    var project by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (BuildConfig.FDROID) 0 else -1) }
+    fun openProject(index: Int, url: String) {
+        project = index
         try {
             uriHandler.openUri(url)
         } catch (_: IllegalArgumentException) {
@@ -51,10 +53,13 @@ fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Uni
         }
     }
 
-    AutoFocus(firstFocus)
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val row = if (project < 0) 2 else project + if (BuildConfig.FDROID) 2 else 5
+    if (projectQrUrl == null) net.yukh.twinbox.ui.common.RestoreListFocus(list, row, firstFocus)
     ScreenScaffold(stringResource(R.string.about_app_title)) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
+            state = list,
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(bottom = 48.dp),
         ) {
@@ -76,8 +81,8 @@ fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Uni
                     SettingsRow(
                         title = stringResource(R.string.about_check_updates),
                         subtitle = "GitHub: ${UpdateConfig.DEFAULT_GITHUB_REPO}",
-                        focusRequester = firstFocus,
-                        onClick = onCheckUpdates,
+                        focusRequester = firstFocus.takeIf { project < 0 },
+                        onClick = { project = -1; onCheckUpdates() },
                     )
                 }
                 item {
@@ -93,31 +98,31 @@ fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Uni
                 SettingsRow(
                     "TermiPort",
                     stringResource(R.string.project_termiport_description),
-                    focusRequester = firstFocus.takeIf { BuildConfig.FDROID },
+                    focusRequester = firstFocus.takeIf { project == 0 },
                 ) {
-                    openProject("https://termiport.com/")
+                    openProject(0, "https://termiport.com/")
                 }
             }
             item {
                 SettingsRow(
                     stringResource(R.string.project_currency_name),
-                    stringResource(R.string.project_currency_description),
-                ) { openProject("https://f-droid.org/packages/net.yukh.currency/") }
+                    stringResource(R.string.project_currency_description), focusRequester = firstFocus.takeIf { project == 1 },
+                ) { openProject(1, "https://f-droid.org/packages/net.yukh.currency/") }
             }
             item {
-                SettingsRow("3X-UI Manager", stringResource(R.string.project_xui_description)) {
-                    openProject("https://yukh.net/3x-ui-manager/")
+                SettingsRow("3X-UI Manager", stringResource(R.string.project_xui_description), focusRequester = firstFocus.takeIf { project == 2 }) {
+                    openProject(2, "https://yukh.net/3x-ui-manager/")
                 }
             }
             item {
                 SettingsRow(
                     stringResource(R.string.project_xui_manual_name),
-                    stringResource(R.string.project_xui_manual_description),
-                ) { openProject("https://github.com/yukh975/3X-UI-Manual") }
+                    stringResource(R.string.project_xui_manual_description), focusRequester = firstFocus.takeIf { project == 3 },
+                ) { openProject(3, "https://github.com/yukh975/3X-UI-Manual") }
             }
             item {
-                SettingsRow("netadm.pro", stringResource(R.string.project_netadm_description)) {
-                    openProject("https://netadm.pro")
+                SettingsRow("netadm.pro", stringResource(R.string.project_netadm_description), focusRequester = firstFocus.takeIf { project == 4 }) {
+                    openProject(4, "https://netadm.pro")
                 }
             }
         }

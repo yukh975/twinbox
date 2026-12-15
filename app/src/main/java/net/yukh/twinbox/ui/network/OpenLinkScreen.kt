@@ -31,12 +31,20 @@ import net.yukh.twinbox.ui.common.readClipboardText
 import net.yukh.twinbox.ui.common.screenContentPad
 import net.yukh.twinbox.ui.theme.Live
 
+// Scoped to the navigation entry so signed URLs never enter saved instance state.
+internal class LinkDraft : androidx.lifecycle.ViewModel() {
+    val text = mutableStateOf("")
+    var fromButton = false
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun OpenLinkScreen(onPlay: (NetworkMedia) -> Unit, onBack: () -> Unit) {
+internal fun OpenLinkScreen(draft: LinkDraft, onPlay: (NetworkMedia) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val playFocus = remember { FocusRequester() }
-    var value by remember { mutableStateOf("") }
+    var value by draft.text
+    val returnToPlay = remember { draft.fromButton }
+    if (isTvDevice() && returnToPlay) net.yukh.twinbox.ui.common.AutoFocus(playFocus)
     var error by remember { mutableStateOf("") }
 
     fun play() {
@@ -57,15 +65,15 @@ internal fun OpenLinkScreen(onPlay: (NetworkMedia) -> Unit, onBack: () -> Unit) 
                 value,
                 { value = it; error = "" },
                 appText(R.string.stream_url),
-                autoFocus = isTvDevice(),
+                autoFocus = isTvDevice() && !returnToPlay,
                 actionFocus = playFocus,
-                onDone = ::play,
+                onDone = { draft.fromButton = false; play() },
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PillButton(appText(R.string.play), ::play, focusRequester = playFocus)
+                PillButton(appText(R.string.play), { draft.fromButton = true; play() }, focusRequester = playFocus)
                 PillButton(appText(R.string.paste_from_clipboard), {
                     val clipboard = readClipboardText(context)
                     if (clipboard.isBlank()) error = appText(R.string.clipboard_is_empty)

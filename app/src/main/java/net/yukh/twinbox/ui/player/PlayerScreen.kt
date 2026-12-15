@@ -75,7 +75,6 @@ import kotlinx.coroutines.launch
 import net.yukh.twinbox.data.iptvBufferSeconds
 import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.Share
-import net.yukh.twinbox.data.resumeKey
 import net.yukh.twinbox.data.FileBehavior
 import net.yukh.twinbox.iptv.TvChannel
 import net.yukh.twinbox.iptv.hhmm
@@ -213,10 +212,25 @@ fun PlayerScreen(
             }
     }
 
+    val capture = remember(exo) { ResumePreview(repo.previews) }
+    var fileSession by remember(exo) { mutableLongStateOf(0L) }
     fun savePosition() {
-        if (isTv || startChoice || share == null || smbPath == null) return
+        if (isTv || startChoice || share == null || smbPath == null || fileSession == 0L) return
         if (exo.playbackState == Player.STATE_ENDED) repo.markWatched(shareId, smbPath)
-        else repo.saveResume(shareId, smbPath, exo.currentPosition)
+        else {
+            val position = exo.currentPosition
+            val card = repo.saveResume(share.id, smbPath, position, fileSession)
+            if (card != null && exo.videoFormat != null) capture.save(card)
+        }
+    }
+
+    fun exitPlayback() {
+        // Freeze the frame before navigation detaches the video surface.
+        if (share != null && !startChoice) {
+            exo.pause()
+            savePosition()
+        }
+        onExit()
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { savePosition() }
@@ -246,7 +260,8 @@ fun PlayerScreen(
         }
     }
 
-    fun playCurrent() {
+    var extendedStart by remember(exo) { mutableStateOf(false) }
+    fun playCurrent(conservativeStart: Boolean = false) {
         if (stoppedForStandby) return
         val url = when {
             channel != null -> channel.url
@@ -270,8 +285,7 @@ fun PlayerScreen(
         val uri = Uri.parse(url).normalizeScheme()
         val path = uri.path.orEmpty()
         val hls = path.endsWith(".m3u8", true) || networkMedia?.mimeType in NetworkMedia.hlsMimeTypes
-        // The buffer reserve must not move HLS playback into old live segments.
-        // Let the stream's live window and hold-back determine the starting point.
+        extendedStart = hls && isTv && bufferSec > 30 && !conservativeStart
         val media = MediaItem.fromUri(uri)
         runCatching {
             val source = when {
@@ -279,7 +293,7 @@ fun PlayerScreen(
                     .setForceUseRtpTcp(true)
                     .createMediaSource(media)
                 hls -> HlsMediaSource.Factory(ds).createMediaSource(media).let { source ->
-                    if (isTv) IptvLiveMediaSource(source, bufferSec) else source
+                    if (isTv) IptvLiveMediaSource(source, bufferSec, conservativeStart) else source
                 }
                 else -> ProgressiveMediaSource.Factory(ds).createMediaSource(media)
             }
@@ -299,7 +313,6 @@ fun PlayerScreen(
             error = appText(R.string.file_not_found_on_the_share)
             return@LaunchedEffect
         }
-        if (share != null) repo.lastPlayed = resumeKey(shareId, smbPath)
         currentSubs = -1
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -309,6 +322,14 @@ fun PlayerScreen(
 
     DisposableEffect(exo) {
         val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // A failed open or a cancelled resume dialog is not a new viewing session.
+                if (isPlaying && !startChoice && (share != null ||
+                        (networkMedia != null && !rtsp && !exo.isCurrentMediaItemLive))) {
+                    fileSession = repo.beginFilePlayback()
+                }
+            }
+
             override fun onPlayWhenReadyChanged(value: Boolean, reason: Int) {
                 playing = value
                 if (!value) savePosition()
@@ -360,7 +381,16 @@ fun PlayerScreen(
             }
             override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
                 if (stoppedForStandby) return
-                if (isTv && e.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                val behind = e.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                if (extendedStart && !started && (behind || generateSequence<Throwable>(e) { it.cause }.any {
+                        it is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException &&
+                            (it.responseCode == 404 || it.responseCode == 410)
+                    })) {
+                    extendedStart = false
+                    scope.launch { playCurrent(conservativeStart = true) }
+                    return
+                }
+                if (isTv && behind) {
                     exo.seekToDefaultPosition()
                     exo.prepare()
                     return
@@ -418,6 +448,8 @@ fun PlayerScreen(
     var okHeld by remember { mutableStateOf(false) }
     val focusRoot = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
+    val timerFocus = remember { FocusRequester() }
+    var returnControl by remember { mutableStateOf<FocusRequester?>(null) }
     val viewModeFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
 
@@ -433,14 +465,15 @@ fun PlayerScreen(
     }
 
     fun closeViewModes() {
+        if (!phone) returnControl = if (timerOpen) timerFocus else viewModeFocus
         timerOpen = false
         scaleOpen = false
         barFocused = false
-        menu = false
-        osd = false
+        menu = !phone && !isTv
+        osd = !phone
     }
 
-    LaunchedEffect(menu) { if (menu) playFocus.requestWhenReady() }
+    LaunchedEffect(menu) { if (menu && returnControl == null && !playerOptionsOpen) playFocus.requestWhenReady() }
 
     LaunchedEffect(osd, menu, listOpen, startChoice, barFocused, keyTick, playerOptionsOpen) {
         if (osd && !listOpen && !startChoice && !barFocused && !playerOptionsOpen) {
@@ -578,7 +611,11 @@ fun PlayerScreen(
         when {
             listOpen || startChoice || playerOptionsOpen -> Unit
             error.isNotBlank() -> { menu = false; retryFocus.requestWhenReady() }
-            else -> focusRoot.requestWhenReady()
+            else -> {
+                val control = returnControl
+                if (control == null || !control.requestWhenReady()) focusRoot.requestWhenReady()
+                returnControl = null
+            }
         }
     }
 
@@ -589,7 +626,7 @@ fun PlayerScreen(
             listOpen -> listOpen = false
             barFocused -> runCatching { focusRoot.requestFocus() }
             osd && !startChoice && error.isBlank() -> osd = false
-            else -> onExit()
+            else -> exitPlayback()
         }
     }
 
@@ -623,7 +660,7 @@ fun PlayerScreen(
                         Key.MediaPlayPause -> { togglePlay(); true }
                         Key.MediaPlay -> { resumePlayback(); osd = true; true }
                         Key.MediaPause -> { pausePlayback(); osd = true; true }
-                        Key.MediaStop -> { onExit(); true }
+                        Key.MediaStop -> { exitPlayback(); true }
                         Key.MediaFastForward -> { step(1); true }
                         Key.MediaRewind -> { step(-1); true }
                         else -> false
@@ -682,7 +719,7 @@ fun PlayerScreen(
                 }
             },
     ) {
-        VideoSurface(exo, playing, videoSize, state.videoViewMode, state.subtitlePercent, state.subtitleColor)
+        VideoSurface(exo, playing, videoSize, state.videoViewMode, state.subtitlePercent, state.subtitleColor, capture)
         // Жесты по видео (под OSD): тап — показать/скрыть, двойной — выход.
         // На телефоне в эфире: долгий тап — список, горизонтальный свайп — канал±.
         Box(
@@ -692,8 +729,7 @@ fun PlayerScreen(
                     if (listOpen || startChoice || playerOptionsOpen || error.isNotBlank()) return@pointerInput
                     detectTapGestures(
                         onDoubleTap = {
-                            runCatching { savePosition() }
-                            onExit()
+                            exitPlayback()
                         },
                         onLongPress = {
                             if (phone && isTv) {
@@ -764,7 +800,7 @@ fun PlayerScreen(
                         { repo.toggleFavoriteChannel(current.name) },
                     )
                 }
-                PillButton(appText(R.string.sleep_timer), { timerOpen = true })
+                PillButton(appText(R.string.sleep_timer), { timerOpen = true }, focusRequester = timerFocus)
                 previousChannel?.let { previous ->
                     PillButton(appText(R.string.previous_channel), { onSwitchChannel(previous) })
                 }
@@ -831,8 +867,7 @@ fun PlayerScreen(
                     currentAudio = currentAudio,
                     currentSubs = currentSubs,
                     onBack = {
-                        runCatching { savePosition() }
-                        onExit()
+                        exitPlayback()
                     },
                     onDismiss = { osd = false },
                     onPlayPause = ::togglePlay,
@@ -841,8 +876,7 @@ fun PlayerScreen(
                     onRewind = { step(-1) },
                     onForward = { step(1) },
                     onStop = {
-                        runCatching { savePosition() }
-                        onExit()
+                        exitPlayback()
                     },
                     onSeek = { ms ->
                         pendingSkip = null
@@ -880,11 +914,13 @@ fun PlayerScreen(
                         currentAudio = currentAudio,
                         currentSubs = currentSubs,
                         playFocus = playFocus,
+                        timerFocus = timerFocus,
+                        viewModeFocus = viewModeFocus,
                         onPreviousFile = previousFile,
                         onNextFile = nextFile,
                         onRewind = { step(-1) },
                         onPlayPause = ::togglePlay,
-                        onStop = onExit,
+                        onStop = ::exitPlayback,
                         onForward = { step(1) },
                         onPickTrack = ::pickTrack,
                         onViewMode = { scaleOpen = true },

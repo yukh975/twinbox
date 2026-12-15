@@ -68,6 +68,8 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
     val tv = isTvDevice()
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
+    var lastAction by remember { mutableStateOf(0) }
+    var fromDelete by remember { mutableStateOf(false) }
     var phase by remember { mutableStateOf(Phase.MENU) }
     var cloud by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
@@ -79,6 +81,7 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
     val cancelDelete = remember { FocusRequester() }
 
     fun reset() {
+        fromDelete = false
         cloud = false
         selected = null
         code = ""
@@ -153,7 +156,7 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
             phase = Phase.REVIEW
         }
     }
-    BackHandler(enabled = busy || phase != Phase.MENU) { if (!busy) reset() }
+    BackHandler(enabled = busy || phase != Phase.MENU) { if (!busy) { if (phase == Phase.DELETE) phase = Phase.REVIEW else reset() } }
     if (!busy && phase != Phase.UNLOCK) AutoFocus(if (phase == Phase.DELETE) cancelDelete else primary, phase)
     ScreenScaffold(appText(R.string.backup)) {
         Column(
@@ -170,6 +173,7 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
                     Text(appText(R.string.backups_include_iptv_smb_passwords_favorites), color = TextMain)
                     Text(appText(R.string.cloud_yukh_net_stores_the_encrypted), color = TextDim)
                     PillButton(appText(R.string.create_cloud_backup), {
+                        lastAction = 0
                         reset()
                         runTask(appText(R.string.could_not_save_the_backup_check_16)) {
                             code = withContext(Dispatchers.IO) { CloudBackup.create(repo.state.value) }
@@ -177,20 +181,23 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
                             phase = Phase.DONE
                             message = appText(R.string.the_backup_is_available)
                         }
-                    }, focusRequester = primary)
+                    }, focusRequester = primary.takeIf { lastAction == 0 })
                     PillButton(appText(R.string.restore_with_a_code), {
+                        lastAction = 1
                         reset()
                         cloud = true
                         phase = Phase.UNLOCK
-                    })
+                    }, focusRequester = primary.takeIf { lastAction == 1 })
                     PillButton(appText(R.string.create_backup_file), {
+                        lastAction = 2
                         reset()
                         code = CloudBackup.newCode()
                         phase = Phase.SAVE
-                    })
+                    }, focusRequester = primary.takeIf { lastAction == 2 })
                     PillButton(appText(R.string.restore_from_file), {
+                        lastAction = 3
                         runCatching { open.launch(arrayOf("*/*")) }.onFailure { message = appText(R.string.no_file_picker_is_available_on) }
-                    })
+                    }, focusRequester = primary.takeIf { lastAction == 3 })
                 }
                 Phase.SAVE, Phase.DONE -> {
                     if (code.isNotBlank()) {
@@ -250,9 +257,12 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
                             phase = Phase.DONE
                             message = appText(R.string.settings_restored)
                         }
-                    }, focusRequester = primary)
+                    }, focusRequester = primary.takeUnless { fromDelete })
                     PillButton(appText(R.string.cancel), ::reset)
-                    if (cloud) PillButton(appText(R.string.delete_cloud_backup), { phase = Phase.DELETE })
+                    if (cloud) PillButton(appText(R.string.delete_cloud_backup), {
+                        fromDelete = true
+                        phase = Phase.DELETE
+                    }, focusRequester = primary.takeIf { fromDelete })
                 }
                 Phase.DELETE -> {
                     Text(appText(R.string.permanently_delete_the_cloud_backup_settings), color = TextMain)

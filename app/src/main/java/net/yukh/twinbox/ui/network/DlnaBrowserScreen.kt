@@ -36,7 +36,7 @@ import net.yukh.twinbox.net.DlnaClient
 import net.yukh.twinbox.net.DlnaPage
 import net.yukh.twinbox.net.DlnaServer
 import net.yukh.twinbox.net.NetworkMedia
-import net.yukh.twinbox.ui.common.AutoFocus
+import net.yukh.twinbox.ui.common.RestoreListFocus
 import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.ScreenScaffold
 import net.yukh.twinbox.ui.common.TvTextField
@@ -48,6 +48,7 @@ import net.yukh.twinbox.ui.theme.Live
 import net.yukh.twinbox.ui.theme.TextDim
 
 internal class DlnaBrowserState {
+    var openedServer: String? = null
     var servers by mutableStateOf(emptyList<DlnaServer>())
     var manualServers = emptyList<DlnaServer>()
     var server by mutableStateOf<DlnaServer?>(null)
@@ -64,7 +65,11 @@ internal class DlnaBrowserState {
     var discovered by mutableStateOf(false)
 }
 
-internal data class DlnaFolder(val id: String, val title: String)
+internal class DlnaFolder(val id: String, val title: String) {
+    var openedId: String? = null
+    var start = 0
+    var history = emptyList<Int>()
+}
 internal data class DlnaDirectoryPage(val result: DlnaPage, val history: List<Int>, val start: Int)
 
 
@@ -103,6 +108,7 @@ internal fun DlnaBrowserScreen(state: DlnaBrowserState, onPlay: (NetworkMedia) -
     }
 
     fun enter(server: DlnaServer) {
+        state.openedServer = server.control.toString()
         error = ""
         state.server = server
         state.folders = listOf(DlnaFolder("0", server.name))
@@ -174,10 +180,15 @@ internal fun DlnaBrowserScreen(state: DlnaBrowserState, onPlay: (NetworkMedia) -
             }
         }
     } else {
-        if (tv) AutoFocus(firstFocus, state.servers.isNotEmpty())
+        val list = rememberLazyListState()
+        val add = state.openedServer == ""
+        val selected = state.servers.firstOrNull { it.control.toString() == state.openedServer } ?: state.servers.firstOrNull()
+        val row = if (add || selected == null) 0 else
+            1 + state.servers.indexOf(selected) + (if (scanning) 1 else 0) + (if (error.isNotBlank()) 1 else 0)
+        if (tv) RestoreListFocus(list, row, firstFocus, state.servers.isNotEmpty())
         ScreenScaffold("DLNA / UPnP", subtitle = appText(R.string.dlna_network_libraries)) {
             LazyColumn(
-                Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
+                Modifier.fillMaxSize().padding(horizontal = screenContentPad()), state = list,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 item {
@@ -185,11 +196,11 @@ internal fun DlnaBrowserScreen(state: DlnaBrowserState, onPlay: (NetworkMedia) -
                         PillButton(
                             appText(R.string.refresh),
                             { if (!scanning) scope.launch { scan() } },
-                            focusRequester = firstFocus.takeIf { state.servers.isEmpty() },
+                            focusRequester = firstFocus.takeIf { !add && selected == null },
                         )
                         PillButton(appText(R.string.dlna_add_by_address), {
-                            if (!scanning) { error = ""; manual = true }
-                        })
+                            if (!scanning) { state.openedServer = ""; error = ""; manual = true }
+                        }, focusRequester = firstFocus.takeIf { add })
                     }
                 }
                 if (scanning) item { Text(appText(R.string.dlna_discovering), color = TextDim) }
@@ -200,7 +211,7 @@ internal fun DlnaBrowserScreen(state: DlnaBrowserState, onPlay: (NetworkMedia) -
                 items(state.servers, key = { it.control.toString() }) { item ->
                     SettingsRow(
                         item.name, item.control.host.orEmpty(),
-                        focusRequester = firstFocus.takeIf { item == state.servers.firstOrNull() },
+                        focusRequester = firstFocus.takeIf { !add && item == selected },
                     ) { enter(item) }
                 }
             }
@@ -233,6 +244,9 @@ private fun DlnaDirectory(
         try {
             val batch = DlnaClient.browse(server, folder.id, start)
             val page = DlnaDirectoryPage(batch.copy(entries = batch.entries.distinctBy { it.id }), history, start)
+            if (start != folder.start) folder.openedId = null
+            folder.start = start
+            folder.history = history
             state.cache(cacheKey, page)
             listState.scrollToItem(0)
             data = page
@@ -245,9 +259,11 @@ private fun DlnaDirectory(
         }
     }
 
-    LaunchedEffect(Unit) { if (data == null) load(0, emptyList()) }
+    LaunchedEffect(Unit) { if (data == null) load(folder.start, folder.history) }
     val entries = data?.result?.entries.orEmpty()
-    if (tv) AutoFocus(focus, entries.isNotEmpty(), data?.start)
+    val selected = entries.indexOfFirst { it.id == folder.openedId }.coerceAtLeast(0)
+    if (tv && entries.isNotEmpty()) RestoreListFocus(listState, selected, focus, data?.start)
+    else if (tv) net.yukh.twinbox.ui.common.AutoFocus(focus)
     ScreenScaffold(folder.title, actions = {
         PillButton(appText(R.string.back), onBack, focusRequester = focus.takeIf { entries.isEmpty() })
     }) {
@@ -260,9 +276,10 @@ private fun DlnaDirectory(
                 SettingsRow(
                     entry.title,
                     trailing = if (entry.media == null) "›" else "",
-                    focusRequester = focus.takeIf { entry == entries.firstOrNull() },
+                    focusRequester = focus.takeIf { entry == entries.getOrNull(selected) },
                 ) {
                     val media = entry.media
+                    folder.openedId = entry.id
                     if (media == null) state.folders = state.folders + DlnaFolder(entry.id, entry.title)
                     else onPlay(media)
                 }

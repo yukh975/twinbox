@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a_larger_buffer_can_increase_the">Больший запас может увеличить задержку прямого эфира</string>
+    <string name="a_larger_buffer_can_increase_the">Запас зависит от доступной части эфира и памяти устройства. Больший буфер может увеличить задержку.</string>
     <string name="about">О программе</string>
     <string name="access_denied">доступ запрещён</string>
     <string name="add">Добавить</string>

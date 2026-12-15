@@ -364,6 +364,8 @@ fun FileControls(
     currentAudio: Int,
     currentSubs: Int,
     playFocus: FocusRequester,
+    timerFocus: FocusRequester,
+    viewModeFocus: FocusRequester,
     onPreviousFile: (() -> Unit)?,
     onNextFile: (() -> Unit)?,
     onRewind: () -> Unit,
@@ -408,8 +410,8 @@ fun FileControls(
             ControlButton(Icons.Filled.Stop, appText(R.string.stop), onStop)
             ControlButton(Icons.Filled.FastForward, appText(R.string.forward), onForward)
             if (onNextFile != null) ControlButton(Icons.Filled.SkipNext, appText(R.string.next), onNextFile)
-            ControlButton(Icons.Filled.Timer, appText(R.string.sleep_timer), onTimer)
-            ControlButton(Icons.Filled.AspectRatio, appText(R.string.video_view_mode), onViewMode)
+            ControlButton(Icons.Filled.Timer, appText(R.string.sleep_timer), onTimer, timerFocus)
+            ControlButton(Icons.Filled.AspectRatio, appText(R.string.video_view_mode), onViewMode, viewModeFocus)
             val audio = tracks.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
             val subs = tracks.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT }
             if (audio.size > 1) {

@@ -90,6 +90,8 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
     }
 
     val playlistLoader = PlaylistLoader(context)
+    internal val previews = ResumePreviewCache(context.cacheDir, appScope, state.value.resumeCard)
+    private var fileSession = 0L
     val smbMediaCache = SmbMediaCache(context.cacheDir)
 
     /** Сразу, в том же кадре, что и OK: строка в настройках не должна молчать. */
@@ -100,8 +102,14 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
     @Synchronized
     private fun update(transform: (AppState) -> AppState) {
         val current = _state.value
-        val next = transform(current)
+        val changed = transform(current)
+        val card = changed.resumeCard
+        val next = if (card != null && (card.key !in changed.resume ||
+                changed.shares.none { it.id == card.key.substringBefore('|') })) {
+            changed.copy(resumeCard = null)
+        } else changed
         if (next == current) return
+        if (next.resumeCard != current.resumeCard) previews.select(next.resumeCard)
         _state.value = next
         prefs.save(next)
     }
@@ -115,12 +123,12 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
                 playlistLoader.clearForRestore()
                 net.yukh.twinbox.smb.SmbClient.clearForRestore()
                 activeGuideKey = null
-                lastPlayed = ""
                 skipTarget = ""
                 skipChain = 0
                 _channels.value = emptyList()
                 _epg.value = Epg.EMPTY
                 _sync.value = SyncState()
+                previews.select(restored.resumeCard)
                 _state.value = restored
             }
         }
@@ -153,8 +161,8 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
             else -> synchronized(this@AppRepo) {
                 val next = state.value.clearHistory(item)
                 check(prefs.save(next))
+                if (item == StorageItem.FILE_HISTORY) previews.select(null)
                 _state.value = next
-                if (item == StorageItem.FILE_HISTORY) lastPlayed = ""
             }
         }
     }
@@ -221,8 +229,6 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
     fun setChannelGroup(group: String) = update { it.copy(playbackChannelGroup = group) }
 
     fun rememberTvCategory(group: String) = update { it.copy(channelGroup = group) }
-
-    var lastPlayed = ""
 
     var zapDirection = 1
     var skipTarget = ""
@@ -302,6 +308,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
             favoriteFolderPaths = st.favoriteFolderPaths.mapKeys { (key, _) -> renamedFolder(key) },
             lastShareId = st.lastShareId?.let(::renamed),
             smbFolderPaths = st.smbFolderPaths.mapKeys { (id, _) -> renamed(id) },
+            resumeCard = st.resumeCard?.let { it.copy(key = renamedFolder(it.key)) },
             resume = st.resume.mapKeys { (key, _) -> renamed(key.substringBefore('|')) + "|" + key.substringAfter('|') },
             watched = st.watched.map { key -> renamed(key.substringBefore('|')) + "|" + key.substringAfter('|') }.toSet(),
         )
@@ -404,13 +411,30 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         )
     }
 
-    fun saveResume(shareId: String?, path: String?, positionMs: Long) = update { st ->
-        if (positionMs <= 0) return@update st
+    /** Starting a file consumes the home shortcut, never another file's seek position. */
+    @Synchronized
+    internal fun beginFilePlayback(): Long {
+        fileSession++
+        update { it.copy(resumeCard = null) }
+        return fileSession
+    }
+
+    @Synchronized
+    internal fun saveResume(shareId: String, path: String, positionMs: Long, session: Long): ResumeCard? {
+        if (positionMs <= 0 || session == 0L || session != fileSession) return null
         val key = resumeKey(shareId, path)
-        st.copy(
-            resume = (st.resume - key) + (key to positionMs),
-            watched = st.watched.filterNot { it == key || key.startsWith("$it/") }.toSet(),
-        )
+        val video = path.substringAfterLast('.').lowercase() in net.yukh.twinbox.smb.SmbItem.VIDEO_EXT
+        update { st ->
+            val card = if (!video) null else st.resumeCard?.takeIf {
+                it.key == key && st.resume[key] == positionMs
+            } ?: ResumeCard(key, kotlin.random.Random.nextLong())
+            st.copy(
+                resumeCard = card,
+                resume = (st.resume - key) + (key to positionMs),
+                watched = st.watched.filterNot { it == key || key.startsWith("$it/") }.toSet(),
+            )
+        }
+        return state.value.resumeCard
     }
 
     fun markWatched(shareId: String?, path: String?) = update { st ->

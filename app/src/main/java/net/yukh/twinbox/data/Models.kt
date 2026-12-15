@@ -56,7 +56,11 @@ data class AppState(
     /** где остановились в файлах шары: "shareId|path" → позиция, мс */
     val resume: Map<String, Long> = emptyMap(),
     val watched: Set<String> = emptySet(),
+    val resumeCard: ResumeCard? = null,
 )
+
+@Serializable
+data class ResumeCard(val key: String, val id: Long)
 
 @Serializable
 enum class SubtitleColor { AUTO, WHITE, YELLOW, CYAN }
@@ -73,7 +77,7 @@ enum class StorageItem { GUIDE, LOGOS, SMB, CHANNEL_HISTORY, FILE_HISTORY }
 
 fun AppState.clearHistory(item: StorageItem): AppState = when (item) {
     StorageItem.CHANNEL_HISTORY -> copy(recentChannels = emptyList(), lastChannelKey = null)
-    StorageItem.FILE_HISTORY -> copy(resume = emptyMap(), watched = emptySet())
+    StorageItem.FILE_HISTORY -> copy(resume = emptyMap(), watched = emptySet(), resumeCard = null)
     else -> error("Expected history")
 }
 

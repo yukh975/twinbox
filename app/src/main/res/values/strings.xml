@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Twinbox</string>
-    <string name="a_larger_buffer_can_increase_the">A larger buffer can increase the delay on live streams</string>
+    <string name="a_larger_buffer_can_increase_the">The target depends on the live window and available memory. A larger buffer can increase live delay.</string>
     <string name="about">About</string>
     <string name="access_denied">Access denied</string>
     <string name="add">Add</string>

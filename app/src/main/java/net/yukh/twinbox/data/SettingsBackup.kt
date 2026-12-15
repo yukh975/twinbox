@@ -34,6 +34,7 @@ object SettingsBackup {
             playlists = state.playlists.map { it.copy(loadedAt = 0, channelCount = 0, error = "") },
             servers = state.servers.map { it.copy(error = "", lastUsed = 0) },
             playbackChannelGroup = "",
+            resumeCard = null,
         )
     }
 

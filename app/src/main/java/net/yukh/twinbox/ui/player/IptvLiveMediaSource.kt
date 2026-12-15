@@ -7,8 +7,12 @@ import androidx.media3.exoplayer.source.ForwardingTimeline
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.WrappingMediaSource
 
-/** Build the requested reserve inside the available live window, keeping old segments clear. */
-internal class IptvLiveMediaSource(source: MediaSource, private val bufferSeconds: Int) : WrappingMediaSource(source) {
+/** Use the requested portion of the live window with a safer fallback for expired segments. */
+internal class IptvLiveMediaSource(
+    source: MediaSource,
+    private val bufferSeconds: Int,
+    private val conservativeStart: Boolean = false,
+) : WrappingMediaSource(source) {
     override fun onChildSourceInfoRefreshed(newTimeline: Timeline) {
         refreshSourceInfo(object : ForwardingTimeline(newTimeline) {
             override fun getWindow(index: Int, window: Timeline.Window, projectionUs: Long): Timeline.Window {
@@ -19,8 +23,12 @@ internal class IptvLiveMediaSource(source: MediaSource, private val bufferSecond
                 if (!window.isLive || !window.isDynamic || window.durationUs == C.TIME_UNSET ||
                     window.defaultPositionUs == C.TIME_UNSET || segmentUs <= 0) return window
                 val originalAheadUs = window.durationUs - window.defaultPositionUs
-                // Keep two complete segments between the start and the expiring window edge.
-                val safeAheadUs = (window.durationUs - 2 * segmentUs).coerceAtLeast(originalAheadUs)
+                // Large presets may need the entire advertised playlist. PlayerScreen retries
+                // further from the boundary if the oldest segment has already expired.
+                val marginUs = if (bufferSeconds > 30 && !conservativeStart) 0L else
+                    manifest.mediaPlaylist.segments.getOrNull(2)?.relativeStartTimeUs
+                        ?.takeIf { it > 0 } ?: (2 * segmentUs)
+                val safeAheadUs = (window.durationUs - marginUs).coerceAtLeast(originalAheadUs)
                 val desiredAheadUs = (bufferSeconds.coerceIn(2, 60) * 1_000_000L)
                     .coerceIn(originalAheadUs, safeAheadUs)
                 var extraUs = desiredAheadUs - originalAheadUs
@@ -28,10 +36,17 @@ internal class IptvLiveMediaSource(source: MediaSource, private val bufferSecond
                 if (live.maxOffsetMs != C.TIME_UNSET) {
                     extraUs = extraUs.coerceAtMost(((live.maxOffsetMs - live.targetOffsetMs) * 1000).coerceAtLeast(0))
                 }
-                if (extraUs <= 0) return window
-                window.defaultPositionUs -= extraUs
-                window.liveConfiguration = live.buildUpon()
-                    .setTargetOffsetMs(live.targetOffsetMs + extraUs / 1000).build()
+                val config = live.buildUpon()
+                if (extraUs > 0) {
+                    window.defaultPositionUs -= extraUs
+                    config.setTargetOffsetMs(live.targetOffsetMs + extraUs / 1000)
+                }
+                // Do not accelerate through reserve gained during stalls on short playlists.
+                if (desiredAheadUs < bufferSeconds * 1_000_000L && live.minPlaybackSpeed <= 1f &&
+                    (live.maxPlaybackSpeed == C.RATE_UNSET || live.maxPlaybackSpeed > 1f)) {
+                    config.setMaxPlaybackSpeed(1f)
+                }
+                window.liveConfiguration = config.build()
                 return window
             }
         })

@@ -70,7 +70,6 @@ import kotlinx.coroutines.launch
 import net.yukh.twinbox.R
 import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.HomeSection
-import net.yukh.twinbox.smb.SmbItem
 import net.yukh.twinbox.ui.player.clock
 import net.yukh.twinbox.data.favoriteFolders
 import net.yukh.twinbox.data.smbCounts
@@ -119,7 +118,8 @@ fun HomeScreen(
     val tv = isTvDevice()
     var lastTile by rememberSaveable { mutableStateOf(0) }
     val hidden = st.hiddenSections
-    val focusedTile = when (lastTile) {
+    var cardId by rememberSaveable { mutableStateOf("") }
+    val tile = when (lastTile) {
         0 -> HomeSection.IPTV
         1 -> HomeSection.GUIDE
         2 -> HomeSection.SMB
@@ -128,14 +128,8 @@ fun HomeScreen(
         else -> null
     }.let { if (it != null && it in hidden) 3 else lastTile }
     val favorites = if (HomeSection.FOLDERS in hidden) emptyList() else remember(st.favorites, st.shares) { st.favoriteFolders() }
-    val unfinished = remember(st.resume, st.shares, hidden) {
-        if (HomeSection.CONTINUE in hidden) emptyList() else {
-            val ids = st.shares.map { it.id }.toSet()
-            st.resume.entries.toList().asReversed().asSequence().filter { (key, ms) ->
-                ms > 0 && key.substringBefore('|') in ids &&
-                    key.substringAfterLast('.').lowercase() in SmbItem.VIDEO_EXT
-            }.take(10).toList()
-        }
+    val unfinished = remember(st.resumeCard, st.resume, st.shares, hidden) {
+        if (HomeSection.CONTINUE in hidden) null else st.latestVideo()
     }
     val continueState = rememberLazyListState()
     val favChannels = if (HomeSection.FAVORITES in hidden) emptyList() else remember(channels, st.favoriteChannels) {
@@ -150,13 +144,30 @@ fun HomeScreen(
     val favoriteChannelsState = rememberLazyListState()
     val recentChannelsState = rememberLazyListState()
     val firstShelf = when {
-        unfinished.isNotEmpty() -> continueState
+        unfinished != null -> continueState
         favorites.isNotEmpty() -> favoriteFoldersState
         favChannels.isNotEmpty() -> favoriteChannelsState
         recentChannels.isNotEmpty() -> recentChannelsState
         else -> null
     }
     val firstCard = remember { FocusRequester() }
+    val cardFocus = remember { FocusRequester() }
+    val shelf = when (tile) {
+        7 -> continueState.takeIf { unfinished != null }
+        8 -> favoriteFoldersState.takeIf { favorites.isNotEmpty() }
+        9 -> favoriteChannelsState.takeIf { favChannels.isNotEmpty() }
+        10 -> recentChannelsState.takeIf { recentChannels.isNotEmpty() }
+        else -> null
+    }
+    val selected = when (tile) {
+        8 -> favorites.indexOfFirst { (share, path) -> favoriteKey(share.id, path) == cardId }
+        9 -> favChannels.indexOfFirst { it.id == cardId }
+        10 -> recentChannels.indexOfFirst { it.id == cardId }
+        else -> 0
+    }.coerceAtLeast(0)
+    val focusedTile = if ((tile in 7..10 && shelf == null) || (tile == 11 && !updateAvailable)) 3 else tile
+    if (tv && shelf != null) net.yukh.twinbox.ui.common.RestoreListFocus(shelf, selected, cardFocus)
+    if (tv && focusedTile == 11) net.yukh.twinbox.ui.common.AutoFocus(cardFocus)
     val scope = rememberCoroutineScope()
 
     BoxWithConstraints(
@@ -177,7 +188,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(appText(R.string.twinbox_update_available), color = Accent, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                PillButton(appText(R.string.refresh), onOpenUpdate)
+                PillButton(appText(R.string.refresh), { lastTile = 11; onOpenUpdate() }, focusRequester = cardFocus.takeIf { focusedTile == 11 })
             }
             Spacer(Modifier.height(18.dp))
         }
@@ -291,19 +302,33 @@ fun HomeScreen(
             }
         }
 
-        if (unfinished.isNotEmpty()) {
+        if (unfinished != null) {
             Spacer(Modifier.height(30.dp))
             Text(appText(R.string.continue_watching), fontSize = 22.sp, color = TextMain)
             Spacer(Modifier.height(10.dp))
-            LazyRow(state = continueState, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                itemsIndexed(unfinished, key = { _, e -> e.key }) { index, entry ->
-                    val file = entry.key.substringAfter('|')
-                    val focus = if (index == 0) Modifier.focusRequester(firstCard) else Modifier
-                    Column(focus.width(210.dp).buttonSurface().clickable {
-                        onResumeFile(entry.key.substringBefore('|'), file)
-                    }.padding(12.dp)) {
-                        Text(file.substringAfterLast('/'), fontSize = 16.sp, color = TextMain)
-                        Text(appText(R.string.resume_at) + entry.value.clock(), fontSize = 13.sp, color = Accent)
+            val (card, share) = unfinished
+            val position = st.resume.getValue(card.key)
+            val file = card.key.substringAfter('|')
+            val folder = listOf(share.host, share.share, file.substringBeforeLast('/', ""))
+                .filter { it.isNotBlank() }.joinToString("/")
+            LazyRow(state = continueState) {
+                item {
+                    val focus = Modifier.focusRequester(firstCard)
+                        .let { if (tile == 7) it.focusRequester(cardFocus) else it }
+                    Row(focus.fillParentMaxWidth().buttonSurface().clickable {
+                        lastTile = 7
+                        onResumeFile(share.id, file)
+                    }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val preview by repo.previews.file.collectAsState()
+                        if (preview != null) {
+                            AsyncImage(preview, null,
+                                Modifier.width(if (tv) 144.dp else 96.dp).padding(end = 12.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(file.substringAfterLast('/'), fontSize = 16.sp, color = TextMain)
+                            Text(folder, fontSize = 13.sp, color = TextDim)
+                            Text(appText(R.string.resume_at) + position.clock(), fontSize = 13.sp, color = Accent)
+                        }
                     }
                 }
             }
@@ -317,21 +342,30 @@ fun HomeScreen(
                     val modifier = if (index == 0 && firstShelf === favoriteFoldersState) {
                         Modifier.focusRequester(firstCard)
                     } else Modifier
-                    FavoriteShareCard(s, path, modifier) { onOpenShare(s.id, path) }
+                    val target = if (tile == 8 && index == selected) modifier.focusRequester(cardFocus) else modifier
+                    FavoriteShareCard(s, path, target) {
+                        cardId = favoriteKey(s.id, path)
+                        lastTile = 8
+                        onOpenShare(s.id, path)
+                    }
                 }
             }
         }
         ChannelShelf(
             appText(R.string.favorite_channels), favChannels, epg, favoriteChannelsState,
-            firstCard.takeIf { firstShelf === favoriteChannelsState },
+            firstCard.takeIf { firstShelf === favoriteChannelsState }, selected, cardFocus.takeIf { tile == 9 },
         ) { channel ->
+            cardId = channel.id
+            lastTile = 9
             repo.setChannelGroup(FAVORITE_CHANNELS)
             onPlayChannel(channel)
         }
         ChannelShelf(
             appText(R.string.recently_watched_channels), recentChannels, epg, recentChannelsState,
-            firstCard.takeIf { firstShelf === recentChannelsState },
+            firstCard.takeIf { firstShelf === recentChannelsState }, selected, cardFocus.takeIf { tile == 10 },
         ) { channel ->
+            cardId = channel.id
+            lastTile = 10
             // Keep channel switching in a stable group, as in the IPTV Recent category.
             repo.setChannelGroup(channel.group)
             onPlayChannel(channel)
@@ -347,6 +381,8 @@ private fun ChannelShelf(
     epg: Epg,
     listState: LazyListState,
     firstCard: FocusRequester?,
+    selected: Int,
+    cardFocus: FocusRequester?,
     onPlay: (TvChannel) -> Unit,
 ) {
     if (channels.isEmpty()) return
@@ -356,7 +392,8 @@ private fun ChannelShelf(
     LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         itemsIndexed(channels, key = { _, ch -> ch.id }) { index, ch ->
             val modifier = if (index == 0 && firstCard != null) Modifier.focusRequester(firstCard) else Modifier
-            ChannelCard(ch, epg.now(M3u.epgKeys(ch))?.title.orEmpty(), modifier) { onPlay(ch) }
+            val target = if (index == selected && cardFocus != null) modifier.focusRequester(cardFocus) else modifier
+            ChannelCard(ch, epg.now(M3u.epgKeys(ch))?.title.orEmpty(), target) { onPlay(ch) }
         }
     }
 }
@@ -444,4 +481,11 @@ private fun ChannelCard(ch: TvChannel, now: String, modifier: Modifier, onClick:
         Text(channelGroupLabel(ch.group), fontSize = 12.sp, color = TextDim, maxLines = if (tv) 1 else Int.MAX_VALUE)
         if (!tv && now.isNotBlank()) Text(now, fontSize = 12.sp, color = TextDim)
     }
+}
+
+internal fun net.yukh.twinbox.data.AppState.latestVideo(): Pair<net.yukh.twinbox.data.ResumeCard, net.yukh.twinbox.data.Share>? {
+    val card = resumeCard ?: return null
+    if ((resume[card.key] ?: 0L) <= 0) return null
+    val share = shares.firstOrNull { it.id == card.key.substringBefore('|') } ?: return null
+    return card to share
 }

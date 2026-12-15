@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a_larger_buffer_can_increase_the">较大的缓冲区可能增加直播延迟</string>
+    <string name="a_larger_buffer_can_increase_the">实际缓冲时长取决于直播窗口和可用内存。较大的缓冲区可能增加直播延迟。</string>
     <string name="about">关于</string>
     <string name="access_denied">访问被拒绝</string>
     <string name="add">添加</string>
