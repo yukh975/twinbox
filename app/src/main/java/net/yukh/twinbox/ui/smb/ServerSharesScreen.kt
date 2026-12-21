@@ -38,6 +38,7 @@ import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.Server
 import net.yukh.twinbox.data.shareId
 import net.yukh.twinbox.smb.SmbClient
+import net.yukh.twinbox.ui.common.HeaderBackButton
 import net.yukh.twinbox.ui.common.HintBar
 import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.isTvDevice
@@ -97,7 +98,10 @@ fun ServerSharesScreen(
     val tv = isTvDevice()
     Column(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(Modifier.fillMaxWidth().padding(start = pad, end = pad, top = if (tv) 24.dp else 12.dp, bottom = 8.dp)) {
-            Text(server.name.ifBlank { server.host }, fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HeaderBackButton()
+                Text(server.name.ifBlank { server.host }, fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
+            }
             Text(appText(R.string.smb_1_s_2_s, server.host, server.user.ifBlank { appText(R.string.guest) }), fontSize = 14.sp, color = TextDim)
             Spacer(Modifier.height(10.dp))
             FlowRow(

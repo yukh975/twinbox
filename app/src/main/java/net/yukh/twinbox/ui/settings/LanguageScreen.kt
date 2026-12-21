@@ -19,7 +19,7 @@ import net.yukh.twinbox.ui.common.screenContentPad
 fun LanguageScreen(language: AppLanguage, onSelect: (AppLanguage) -> Unit) {
     val selectedFocus = remember { FocusRequester() }
     AutoFocus(selectedFocus, language)
-    ScreenScaffold(stringResource(R.string.app_language)) {
+    ScreenScaffold(stringResource(R.string.app_language), showBack = true) {
         Column(
             Modifier.padding(horizontal = screenContentPad()),
             verticalArrangement = Arrangement.spacedBy(2.dp),

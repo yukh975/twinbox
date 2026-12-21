@@ -5,6 +5,8 @@
          БЕЗ Fullscreen — Fullscreen на Android TV ломает фокус окна. -->
     <style name="Theme.Twinbox" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+        <item name="android:windowSplashScreenBackground">@color/bg</item>
         <item name="android:colorAccent">@color/accent</item>
         <item name="android:statusBarColor">@color/bg</item>
     </style>

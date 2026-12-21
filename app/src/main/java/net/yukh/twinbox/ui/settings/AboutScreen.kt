@@ -30,6 +30,7 @@ import net.yukh.twinbox.ui.common.AutoFocus
 import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.QrView
 import net.yukh.twinbox.ui.common.ScreenScaffold
+import net.yukh.twinbox.ui.common.isTvDevice
 import net.yukh.twinbox.ui.common.screenContentPad
 import net.yukh.twinbox.ui.theme.TextDim
 import net.yukh.twinbox.ui.theme.TextMain
@@ -43,7 +44,7 @@ fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Uni
     val certificate = remember(updater) { updater.installedCertSha256().take(12) }
     val uriHandler = LocalUriHandler.current
     var projectQrUrl by remember { mutableStateOf<String?>(null) }
-    var project by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (BuildConfig.FDROID) 0 else -1) }
+    var project by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (BuildConfig.SELF_UPDATE) -1 else 0) }
     fun openProject(index: Int, url: String) {
         project = index
         try {
@@ -54,9 +55,14 @@ fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Uni
     }
 
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    val row = if (project < 0) 2 else project + if (BuildConfig.FDROID) 2 else 5
+    val row = when {
+        BuildConfig.GOOGLE_PLAY -> 1
+        !BuildConfig.SELF_UPDATE -> project + 2
+        project < 0 -> 2
+        else -> project + 5
+    }
     if (projectQrUrl == null) net.yukh.twinbox.ui.common.RestoreListFocus(list, row, firstFocus)
-    ScreenScaffold(stringResource(R.string.about_app_title)) {
+    ScreenScaffold(stringResource(R.string.about_app_title), showBack = true) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
             state = list,
@@ -68,14 +74,30 @@ fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Uni
                     Text("Twinbox ${BuildConfig.VERSION_NAME}", fontSize = 17.sp, color = TextMain)
                     val buildType = stringResource(if (BuildConfig.DEBUG) R.string.about_debug_build else R.string.about_release_build)
                     Text(
-                        stringResource(R.string.about_build_details, buildType, BuildConfig.APP_VERSION_CODE, certificate),
+                        stringResource(R.string.about_build_details, buildType,
+                            if (BuildConfig.GOOGLE_PLAY) BuildConfig.VERSION_CODE.toLong() else BuildConfig.APP_VERSION_CODE, certificate),
                         fontSize = 12.sp,
                         color = TextDim,
                     )
                 }
             }
 
-            if (!BuildConfig.FDROID) {
+            if (BuildConfig.GOOGLE_PLAY) {
+                item {
+                    val url = stringResource(R.string.privacy_url)
+                    // Some TV launchers handle VIEW with a toast instead of throwing.
+                    val tv = isTvDevice()
+                    SettingsRow(
+                        title = stringResource(R.string.privacy_policy),
+                        subtitle = url,
+                        focusRequester = firstFocus,
+                        onClick = { if (tv) projectQrUrl = url else openProject(0, url) },
+                    )
+                }
+                return@LazyColumn
+            }
+
+            if (BuildConfig.SELF_UPDATE) {
                 item { SectionTitle(stringResource(R.string.about_updates)) }
                 item {
                     SettingsRow(

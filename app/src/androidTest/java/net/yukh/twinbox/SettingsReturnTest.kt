@@ -1,6 +1,7 @@
 package net.yukh.twinbox
 
 import androidx.compose.material3.Text
+import net.yukh.twinbox.ui.common.ScreenScaffold
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -11,12 +12,42 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.test.platform.app.InstrumentationRegistry
 import net.yukh.twinbox.ui.settings.SettingsScreen
+import net.yukh.twinbox.ui.settings.IptvOptions
+import net.yukh.twinbox.ui.settings.EpgScreen
 import org.junit.Rule
 import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 class SettingsReturnTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun backClosesOnlyTheCurrentOption() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as TwinboxApp
+        var leftSettings = false
+        compose.setContent {
+            androidx.activity.compose.BackHandler { leftSettings = true }
+            IptvOptions(app.repo)
+        }
+        compose.onNodeWithText(appText(R.string.reconnect_count)).performClick()
+        compose.onNodeWithText(appText(R.string.iptv_options)).assertDoesNotExist()
+        val back = compose.onNodeWithContentDescription(appText(R.string.back_164))
+        back.performClick()
+        compose.onNodeWithText(appText(R.string.iptv_options)).assertIsDisplayed()
+        compose.runOnIdle { check(!leftSettings) }
+        back.performClick()
+        compose.runOnIdle { check(leftSettings) }
+    }
+
+    @Test fun backFromGuideDoesNotSaveDraft() {
+        var exits = 0
+        compose.setContent {
+            androidx.activity.compose.BackHandler { exits++ }
+            EpgScreen("", onSave = { error("Back must not save") }, onBack = { exits++ })
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("https://example.invalid/guide")
+        compose.onNodeWithContentDescription(appText(R.string.back_164)).assertIsDisplayed().performClick()
+        compose.runOnIdle { check(exits == 1) }
+    }
 
     @Test fun restoreExactRowAfterNavigation() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as TwinboxApp
@@ -37,7 +68,7 @@ class SettingsReturnTest {
             nav = rememberNavController()
             NavHost(nav, startDestination = Routes.SETTINGS) {
                 composable(Routes.SETTINGS) { SettingsScreen(app.repo, nav) {} }
-                for ((route, _) in destinations) composable(route) { Text("child") }
+                for ((route, _) in destinations) composable(route) { ScreenScaffold("child", showBack = true) { Text(route) } }
             }
         }
         for ((route, title) in destinations) {
@@ -49,8 +80,8 @@ class SettingsReturnTest {
             compose.onNodeWithText("child").assertIsDisplayed()
             compose.runOnIdle {
                 check(nav.currentDestination?.route == route)
-                nav.popBackStack()
             }
+            compose.onNodeWithContentDescription(appText(R.string.back_164)).assertIsDisplayed().performClick()
             compose.waitForIdle()
             row.assertIsDisplayed().assertIsFocused()
         }

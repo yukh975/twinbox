@@ -7,8 +7,7 @@
 适用于 Android TV 和安卓手机的轻量级 IPTV、SMB 和 DLNA 播放器。
 
 安卓应用和云备份服务的源代码均采用 [Apache 2.0](LICENSE) 许可证。
-此仓库包含 Twinbox 26.12.15.118 的源代码。内置更新功能使用的已签名 APK
-通过 GitHub Releases 发布。
+本仓库包含 Twinbox **26.12.20.123** 的源代码。
 
 - IPTV：通过 M3U、Xtream 或服务提供商的 `get.php` 链接添加播放列表。
   支持频道分组、频道编号、台标和 XMLTV 节目单。
@@ -27,25 +26,27 @@
 
 ## 安装
 
-新版本使用 Android 软件包标识符 `net.yukh.twinbox`，会与旧版 Twinbox 分开安装。
-可以通过加密备份迁移设置。
-
-从 [Releases](https://github.com/yukh975/twinbox/releases) 下载最新 APK。
-在 Android TV 上，可以运行 `adb install -r`，也可以用文件管理器打开 U 盘中的 APK 进行安装。
-
-如需检查更新，请在 Twinbox 中打开 **关于应用 → 更新 → 检查更新**。
+Twinbox 正在进行 [Google Play 封闭测试](https://twinbox.yukh.net/zh/#alpha)。
+加入测试后，请在安卓手机或 Android TV 上使用同一个 Google 账号，通过 Google Play 安装和更新应用（`net.yukh.twinbox`）。
 
 ## 从源代码构建
 
-使用 OpenJDK 17 和 Android SDK 35。运行 `./gradlew :app:assembleDebug`
-可构建用于本地测试的 APK。要构建移除内置更新功能的版本，请参阅
-[F-Droid 构建说明](docs/fdroid/build.md)。
+准备 OpenJDK 17、Android SDK Platform 36 和 Build Tools 35.0.0。
+运行以下命令，使用 Google Play 配置构建本地调试版 APK。
+
+```sh
+./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.20 -PappBuildNumber=123
+```
+
+如需构建 F-Droid 版本，请参阅[构建说明](docs/fdroid/build.md)。
 
 ## 验证签名
 
-APK 使用 Twinbox 的发布密钥签名。签名证书的 SHA-256 指纹为
-`d3bfa6959ca492634df54bdaa37d4b3a13127703c57d14d2cfe87b316ee44bfe`。
-应用在安装更新前会验证软件包及其签名。
+在 Android 11 上通过 Google Play 安装的版本 123 使用的签名证书具有以下 SHA-256 指纹。
+
+`aa2198c99f684577363c2c3698e954e7e098e22ff26fed19089c3ef56c1540bf`
+
+本地调试版使用不同的签名密钥，无法覆盖安装 Google Play 版本。
 
 ## 我们的项目
 

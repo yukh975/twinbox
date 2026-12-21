@@ -27,7 +27,7 @@ import net.yukh.twinbox.ui.common.tvSafeAreaPadding
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 internal fun VideoSurface(exo: ExoPlayer, playing: Boolean, videoSize: VideoSize, mode: VideoViewMode,
-    subtitlePercent: Int, subtitleColor: SubtitleColor, capture: ResumePreview) {
+    subtitlePercent: Int, subtitleColor: SubtitleColor, capture: ResumePreview, iptv: Boolean) {
     val stretch = mode == VideoViewMode.STRETCH
     val frame = if (stretch) Modifier else Modifier.tvSafeAreaPadding()
     BoxWithConstraints(
@@ -67,11 +67,12 @@ internal fun VideoSurface(exo: ExoPlayer, playing: Boolean, videoSize: VideoSize
                                 CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
                         }
                     }
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 }
             },
             update = {
                 it.resizeMode = if (stretch) AspectRatioFrameLayout.RESIZE_MODE_FILL else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                // IPTV has its own progress indicator including the low-buffer warning.
+                it.setShowBuffering(if (iptv) PlayerView.SHOW_BUFFERING_NEVER else PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 it.player = exo
                 capture.surface = it.videoSurfaceView as? android.view.SurfaceView
                 // Keep this on the view so releasing an old channel cannot turn off the new one's flag.

@@ -7,11 +7,17 @@ import android.os.Bundle
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,7 +108,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleView(intent)
-        if (!BuildConfig.FDROID) ApkInstaller.handleStatus(this, intent)
+        if (BuildConfig.SELF_UPDATE) ApkInstaller.handleStatus(this, intent)
     }
 
     private fun handleView(intent: Intent?) {
@@ -132,13 +138,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         appResources = resources
         // ответ установщика, если приложение перезапущено им после обновления
-        if (!BuildConfig.FDROID) ApkInstaller.handleStatus(this, intent)
+        if (BuildConfig.SELF_UPDATE) ApkInstaller.handleStatus(this, intent)
         requestedOrientation = if (isTvContext(this)) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
-        enableEdgeToEdge()
+        if (BuildConfig.GOOGLE_PLAY) {
+            // Twinbox keeps its dark background even when Android uses a light theme.
+            val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+        } else {
+            enableEdgeToEdge()
+        }
         val repo = (application as TwinboxApp).repo
         if (repo.state.value.playlists.isNotEmpty()) repo.notePlaylistSync()
         lifecycleScope.launch(Dispatchers.IO) {
@@ -157,7 +169,7 @@ class MainActivity : ComponentActivity() {
             val lifecycle = LocalLifecycleOwner.current.lifecycle
             // Уход с экрана на ТВ чаще оставляет процесс живым. Проверяем GitHub
             // каждый раз, когда приложение снова видно, а не только при холодном старте.
-            if (!BuildConfig.FDROID) LaunchedEffect(lifecycle) {
+            if (BuildConfig.SELF_UPDATE) LaunchedEffect(lifecycle) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     if (!repo.state.value.autoUpdate) return@repeatOnLifecycle
                     updater.markChecked()
@@ -252,6 +264,26 @@ fun AppNavHost(
     }
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as? MainActivity
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route
+    if (activity != null && !isTvContext(activity) &&
+        (route == Routes.PLAYER || route == Routes.NETWORK_PLAYER)) {
+        // One effect spans channel/file changes so the bars never flash between players.
+        DisposableEffect(activity) {
+            val previous = activity.requestedOrientation
+            val window = activity.window
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            val behavior = bars.systemBarsBehavior
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+            onDispose {
+                bars.show(WindowInsetsCompat.Type.systemBars())
+                bars.systemBarsBehavior = behavior
+                activity.requestedOrientation = previous
+            }
+        }
+    }
     val incomingLink = activity?.incomingLink?.value
     val refreshAll: () -> Unit = {
         if (!repo.sync.value.running) {
@@ -260,7 +292,7 @@ fun AppNavHost(
         }
     }
     LaunchedEffect(openUpdate) {
-        if (BuildConfig.FDROID || !openUpdate) return@LaunchedEffect
+        if (!BuildConfig.SELF_UPDATE || !openUpdate) return@LaunchedEffect
         nav.navigate(Routes.UPDATE) { launchSingleTop = true }
         onUpdateOpened()
     }
@@ -492,7 +524,7 @@ fun AppNavHost(
                 onBack = { nav.popBackStack() },
             )
         }
-        if (!BuildConfig.FDROID) menuDestination(Routes.UPDATE) {
+        if (BuildConfig.SELF_UPDATE) menuDestination(Routes.UPDATE) {
             UpdateScreen(
                 checker = updater,
                 autoCheck = repo.state.value.autoUpdate,

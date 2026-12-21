@@ -111,7 +111,7 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
         }
     }
 
-    ScreenScaffold(appText(R.string.settings)) {
+    ScreenScaffold(appText(R.string.settings), showBack = true) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
             state = list,
@@ -222,7 +222,7 @@ internal fun BufferScreen(
         initialFirstVisibleItemIndex = (choices.indexOf(focusedValue) - 2).coerceAtLeast(0),
     )
     AutoFocus(selectedFocus)
-    ScreenScaffold(title) {
+    ScreenScaffold(title, showBack = true) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
             state = listState,
@@ -312,10 +312,10 @@ internal fun audioLabel(code: String): String = if (code.isBlank()) appText(R.st
     else Locale.forLanguageTag(code).let { it.getDisplayLanguage(it) }
 
 @Composable
-internal fun <T> ChoiceScreen(title: String, choices: List<T>, current: T, label: (T) -> String, showSelection: Boolean = true, select: (T) -> Unit) {
+internal fun <T> ChoiceScreen(title: String, choices: List<T>, current: T, label: (T) -> String, showSelection: Boolean = true, actions: (@Composable () -> Unit)? = null, select: (T) -> Unit) {
     val focus = remember { FocusRequester() }
     AutoFocus(focus)
-    ScreenScaffold(title) {
+    ScreenScaffold(title, actions = actions ?: {}, showBack = actions == null) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
             state = rememberLazyListState((choices.indexOf(current) - 1).coerceAtLeast(0))) {
             items(choices) { option ->
@@ -331,7 +331,7 @@ internal fun HomeSectionsScreen(repo: AppRepo) {
     val state by repo.state.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
     AutoFocus(focus)
-    ScreenScaffold(appText(R.string.home_sections)) {
+    ScreenScaffold(appText(R.string.home_sections), showBack = true) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad())) {
             items(HomeSection.entries) { section ->
                 val label = startLabel(section)
@@ -371,7 +371,7 @@ internal fun StorageScreen(repo: AppRepo) {
             pending = null
         }
     }
-    ScreenScaffold(appText(R.string.storage_title)) {
+    ScreenScaffold(appText(R.string.storage_title), showBack = true) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad())) {
             item {
                 val free = usage?.let { android.text.format.Formatter.formatFileSize(context, it.first) } ?: "…"
@@ -427,7 +427,7 @@ internal fun NumberSettings(title: Int, options: List<NumberOption>) {
     val focus = remember { FocusRequester() }
     val list = rememberLazyListState()
     net.yukh.twinbox.ui.common.RestoreListFocus(list, options.indexOfFirst { it.title == last }, focus)
-    ScreenScaffold(appText(title)) {
+    ScreenScaffold(appText(title), showBack = true) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad()), state = list) {
             items(options, key = { it.title }) { option ->
                 SettingsRow(appText(option.title), option.label(option.current),

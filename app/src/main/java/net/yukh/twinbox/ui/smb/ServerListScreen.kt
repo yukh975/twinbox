@@ -59,6 +59,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import net.yukh.twinbox.ui.common.EmptyState
 import net.yukh.twinbox.ui.common.FocusBg
 import net.yukh.twinbox.ui.common.FocusRow
+import net.yukh.twinbox.ui.common.HeaderBackButton
 import net.yukh.twinbox.ui.common.HintBar
 import net.yukh.twinbox.ui.common.isTvDevice
 import net.yukh.twinbox.ui.common.screenContentPad
@@ -89,6 +90,7 @@ fun ServerListScreen(
             Modifier.fillMaxWidth().padding(start = pad, end = pad, top = if (tv) 24.dp else 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            HeaderBackButton()
             Column(Modifier.weight(1f)) {
                 Text(appText(R.string.network), fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
                 Text(

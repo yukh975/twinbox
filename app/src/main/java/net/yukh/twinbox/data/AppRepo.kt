@@ -29,6 +29,7 @@ import net.yukh.twinbox.iptv.PlaylistLink
 import net.yukh.twinbox.iptv.PlaylistLoader
 import net.yukh.twinbox.iptv.TvChannel
 import net.yukh.twinbox.iptv.isAdult
+import net.yukh.twinbox.iptv.visibleChannels
 import net.yukh.twinbox.smb.SmbMediaCache
 import java.io.File
 import java.net.NoRouteToHostException
@@ -53,7 +54,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         _channels,
         _state.map { it.hideAdultCategories }.distinctUntilChanged(),
     ) { channels, hideAdultCategories ->
-        if (hideAdultCategories) channels.filterNot { it.isAdult() } else channels
+        channels.visibleChannels(hideAdultCategories)
     }.stateIn(appScope, SharingStarted.Eagerly, emptyList())
 
     private val _epg = MutableStateFlow(Epg.EMPTY)
@@ -426,7 +427,9 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         val video = path.substringAfterLast('.').lowercase() in net.yukh.twinbox.smb.SmbItem.VIDEO_EXT
         update { st ->
             val card = if (!video) null else st.resumeCard?.takeIf {
-                it.key == key && st.resume[key] == positionMs
+                // Pause, Back and disposal can report slightly different timestamps.
+                // beginFilePlayback clears this card as soon as playback resumes.
+                it.key == key
             } ?: ResumeCard(key, kotlin.random.Random.nextLong())
             st.copy(
                 resumeCard = card,

@@ -1,5 +1,6 @@
 package net.yukh.twinbox.iptv
 
+import net.yukh.twinbox.BuildConfig
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
 import android.content.Context
@@ -149,7 +150,7 @@ class PlaylistLoader(private val context: Context) {
         conn.readTimeout = 120_000
         conn.instanceFollowRedirects = true
         conn.setRequestProperty("User-Agent", UA)
-        if (conn is HttpsURLConnection) {
+        if (!BuildConfig.GOOGLE_PLAY && conn is HttpsURLConnection) {
             // домашние/провайдерские хосты часто на самоподписанных сертификатах
             runCatching {
                 conn.sslSocketFactory = insecureSsl().socketFactory

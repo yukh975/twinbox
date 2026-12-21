@@ -158,7 +158,7 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
     }
     BackHandler(enabled = busy || phase != Phase.MENU) { if (!busy) { if (phase == Phase.DELETE) phase = Phase.REVIEW else reset() } }
     if (!busy && phase != Phase.UNLOCK) AutoFocus(if (phase == Phase.DELETE) cancelDelete else primary, phase)
-    ScreenScaffold(appText(R.string.backup)) {
+    ScreenScaffold(appText(R.string.backup), showBack = true) {
         Column(
             Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
                 .padding(horizontal = screenContentPad(), vertical = 8.dp),
@@ -236,7 +236,7 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
                         label = appText(R.string.label_16_digit_recovery_code),
                         keyboardType = KeyboardType.Number,
                         visualTransformation = recoveryCodeTransformation,
-                        autoFocus = true,
+                        autoFocus = tv,
                         actionFocus = primary,
                         onDone = ::unlock,
                     )

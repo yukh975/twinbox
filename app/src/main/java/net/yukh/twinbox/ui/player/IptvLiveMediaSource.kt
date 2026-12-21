@@ -41,8 +41,8 @@ internal class IptvLiveMediaSource(
                     window.defaultPositionUs -= extraUs
                     config.setTargetOffsetMs(live.targetOffsetMs + extraUs / 1000)
                 }
-                // Do not accelerate through reserve gained during stalls on short playlists.
-                if (desiredAheadUs < bufferSeconds * 1_000_000L && live.minPlaybackSpeed <= 1f &&
+                // Preserve reserve gained during a pause even on a long playlist.
+                if (live.minPlaybackSpeed <= 1f &&
                     (live.maxPlaybackSpeed == C.RATE_UNSET || live.maxPlaybackSpeed > 1f)) {
                     config.setMaxPlaybackSpeed(1f)
                 }
@@ -50,5 +50,37 @@ internal class IptvLiveMediaSource(
                 return window
             }
         })
+    }
+}
+
+/** Keep the next HLS request inside the rolling playlist during a long pause. */
+internal class PausedLiveWindow(private val player: androidx.media3.exoplayer.ExoPlayer) :
+    androidx.media3.common.Player.Listener {
+    private val window = Timeline.Window()
+
+    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        if (player.playWhenReady || player.isLoading || timeline.isEmpty ||
+            player.playbackState != androidx.media3.common.Player.STATE_READY) return
+        timeline.getWindow(player.currentMediaItemIndex, window)
+        if (!window.isDynamic || !window.isLive || !window.isSeekable) return
+        val list = (window.manifest as? HlsManifest)?.mediaPlaylist ?: return
+        val segmentMs = (list.segments.firstOrNull()?.durationUs ?: return) / 1000
+        val buffered = player.totalBufferedDuration
+        if (segmentMs <= 0) return
+        // Window-relative positions can be negative while playing locally held samples.
+        // Leave two segments for a playlist refresh and the next media download.
+        val position = player.currentPosition
+        val tail = position + buffered
+        if (tail < 0) {
+            // HLS can defer BehindLiveWindowException until every queued sample
+            // is read. That never happens when paused. Recreate the period now.
+            player.stop()
+            player.seekToDefaultPosition()
+            player.prepare()
+            return
+        }
+        if (tail > 2 * segmentMs || buffered < segmentMs * 2) return
+        // Seek only within retained samples. This frees room for one new segment.
+        player.seekTo(position + segmentMs)
     }
 }

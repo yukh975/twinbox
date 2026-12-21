@@ -324,6 +324,7 @@
     <string name="sort_date">修改时间（最新优先）</string>
     <string name="sort_size">大小（最大优先）</string>
     <string name="player_auto">自动</string>
+    <string name="iptv_buffering">正在缓冲</string>
     <string name="buffered_time">已缓冲 %1$.1f 秒</string>
     <string name="timer_minutes">%1$d 分钟</string>
     <string name="timer_left">剩余 %1$d 分钟</string>

@@ -7,8 +7,7 @@
 A lightweight IPTV, SMB and DLNA media player for Android TV and Android phones.
 
 The Android app and cloud backup server are open source under [Apache 2.0](LICENSE).
-This public source includes Twinbox 26.12.15.118. Signed releases
-for the built-in updater are distributed through GitHub Releases.
+Source version **26.12.20.123**.
 
 - IPTV: add a playlist URL (M3U / Xtream / provider `get.php` links), groups,
   channel numbers, logos, XMLTV EPG.
@@ -27,27 +26,28 @@ limited to fixing bugs in existing features.
 
 ## Install
 
-New builds use the Android package ID `net.yukh.twinbox`. Android installs
-them separately from older Twinbox versions. You can transfer settings with
-an encrypted backup.
-
-Download the latest APK from
-[Releases](https://github.com/yukh975/twinbox/releases) and install it on your
-Android TV (`adb install -r` or a file manager from USB).
-
-To check for updates, open **About → Updates → Check for updates** in Twinbox.
+Twinbox is in [closed testing on Google Play](https://twinbox.yukh.net/#alpha).
+Join the test and use the same Google account on your Android phone or Android TV
+to install and update the app (`net.yukh.twinbox`).
 
 ## Build from source
 
-Use OpenJDK 17 and Android SDK 35. Run `./gradlew :app:assembleDebug` to
-build an APK for local testing. See [F-Droid build instructions](docs/fdroid/build.md)
-for the build without the built-in updater.
+Use OpenJDK 17, Android SDK Platform 36 and Build Tools 35.0.0.
+To build a local debug APK with the Google Play configuration, run
 
-## Verification
+```sh
+./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.20 -PappBuildNumber=123
+```
 
-APKs are signed with the Twinbox production key (certificate SHA-256
-`d3bfa6959ca492634df54bdaa37d4b3a13127703c57d14d2cfe87b316ee44bfe`). The app
-verifies the package and signature before installing an update.
+For a separate F-Droid build, see the [build instructions](docs/fdroid/build.md).
+
+## Verify the signing certificate
+
+The Google Play app signing certificate for version 123 on Android 11 has this SHA-256 fingerprint
+
+`aa2198c99f684577363c2c3698e954e7e098e22ff26fed19089c3ef56c1540bf`
+
+Local debug builds use a different key and cannot update an installation from Google Play.
 
 ## Our projects
 

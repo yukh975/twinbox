@@ -41,6 +41,9 @@ class NavigationReturnTest {
         compose.onNodeWithText(appText(R.string.cancel)).performClick()
         compose.waitForIdle()
         restore.assertIsFocused()
+        restore.performClick()
+        compose.onNodeWithContentDescription(appText(R.string.back_164)).performClick()
+        restore.assertIsDisplayed().assertIsFocused()
     }
 
     @Test fun serverReturnsToSelectedIdEvenAfterReordering() {
@@ -111,7 +114,8 @@ class NavigationReturnTest {
         val server = repo.addServer("frame.invalid", "", "", "")
         repo.rememberShare(server, "Movies")
         val id = net.yukh.twinbox.data.shareId(server.host, "Movies")
-        val card = checkNotNull(repo.saveResume(id, "test.mkv", 2000, repo.beginFilePlayback()))
+        val session = repo.beginFilePlayback()
+        val card = checkNotNull(repo.saveResume(id, "test.mkv", 2000, session))
         lateinit var view: SurfaceView
         compose.setContent {
             androidx.compose.ui.viewinterop.AndroidView(factory = { SurfaceView(it).also { v -> view = v } },
@@ -126,6 +130,9 @@ class NavigationReturnTest {
                 ResumePreview(repo.previews).apply { surface = view }.save(card)
             }
             compose.waitUntil(5000) { repo.previews.file.value != null }
+            // A second save after the surface has detached cannot capture another frame.
+            check(repo.saveResume(id, "test.mkv", 2080, session) == card)
+            check(repo.previews.file.value?.isFile == true)
             val restored = PrefsStore(app).load()
             check(restored.resumeCard == card)
             val reopened = ResumePreviewCache(app.cacheDir, app.appScope, restored.resumeCard)
@@ -139,7 +146,7 @@ class NavigationReturnTest {
             runBlocking { repo.previews.save(card, image).join() }
             check(!path.exists() && repo.previews.file.value == null)
             check(PrefsStore(app).load().resumeCard == null)
-            check(repo.resumePosition(id, "test.mkv") == 2000L)
+            check(repo.resumePosition(id, "test.mkv") == 2080L)
         } finally { repo.removeServer(server.id) }
     }
 }

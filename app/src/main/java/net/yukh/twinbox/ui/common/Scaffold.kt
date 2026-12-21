@@ -2,6 +2,12 @@ package net.yukh.twinbox.ui.common
 
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,12 +68,30 @@ internal fun Modifier.tvSafeAreaPadding(): Modifier {
     )
 }
 
+/** Follow the same nested Back handlers as the remote, including backup and SMB. */
+@Composable
+internal fun HeaderBackButton() {
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher ?: return
+    val keyboard = LocalSoftwareKeyboardController.current
+    Box(
+        Modifier.size(48.dp).buttonSurface().clickable(role = Role.Button) {
+            keyboard?.hide()
+            dispatcher.onBackPressed()
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, appText(R.string.back_164), tint = TextMain)
+    }
+    Spacer(Modifier.width(12.dp))
+}
+
 /** Каркас экранов: заголовок слева, действия справа, подсказки по кнопкам снизу. */
 @Composable
 fun ScreenScaffold(
     title: String,
     subtitle: String = "",
     actions: @Composable () -> Unit = {},
+    showBack: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val tv = isTvDevice()
@@ -77,6 +101,7 @@ fun ScreenScaffold(
             Modifier.fillMaxWidth().padding(start = pad, end = pad, top = if (tv) 26.dp else 12.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (showBack) HeaderBackButton()
             Column(Modifier.weight(1f)) {
                 Text(title, fontSize = if (tv) 32.sp else 24.sp, color = TextMain)
                 if (subtitle.isNotBlank()) {

@@ -33,10 +33,10 @@ private fun videoViewModeDescription(mode: VideoViewMode): String = appText(
 )
 
 @Composable
-internal fun VideoViewModeScreen(current: VideoViewMode, onSelect: (VideoViewMode) -> Unit) {
+internal fun VideoViewModeScreen(current: VideoViewMode, actions: (@Composable () -> Unit)? = null, onSelect: (VideoViewMode) -> Unit) {
     val selectedFocus = remember { FocusRequester() }
     AutoFocus(selectedFocus)
-    ScreenScaffold(appText(R.string.video_view_mode), subtitle = appText(R.string.shared_iptv_smb_setting)) {
+    ScreenScaffold(appText(R.string.video_view_mode), subtitle = appText(R.string.shared_iptv_smb_setting), actions = actions ?: {}, showBack = actions == null) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = screenContentPad()),
         ) {

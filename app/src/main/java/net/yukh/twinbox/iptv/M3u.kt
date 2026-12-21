@@ -23,6 +23,9 @@ internal fun String.isAdultGroup() = adultGroup.containsMatchIn(this)
 
 internal fun TvChannel.isAdult() = group.isAdultGroup()
 
+internal fun List<TvChannel>.visibleChannels(hideAdultCategories: Boolean): List<TvChannel> =
+    if (hideAdultCategories) filterNot { it.isAdult() } else this
+
 internal fun List<TvChannel>.previousPlayable(current: TvChannel, history: List<String>): TvChannel? {
     if (current.isAdult()) return null
     return history.asSequence().filter { it != current.name }

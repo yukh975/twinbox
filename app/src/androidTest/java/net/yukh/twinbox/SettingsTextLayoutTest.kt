@@ -7,6 +7,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.runtime.mutableStateOf
@@ -35,27 +37,39 @@ class SettingsTextLayoutTest {
 
     @Test fun playerActionsStayAccessibleWhenUnfolding() {
         val width = mutableStateOf(320)
+        val playing = mutableStateOf(true)
+        val details = "1920×1080 · Full HD · 50 FPS · H.264 · В буфере 21,5 с"
+        val infoEnabled = mutableStateOf(false)
+        var infoClicks = 0
         var timerClicks = 0
         var previousClicks = 0
         compose.setContent {
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                 val density = constraints.maxWidth.toFloat() / width.value
                 CompositionLocalProvider(LocalDensity provides Density(density)) {
-                    PhonePlayerChrome(title = "Новости HD", subtitle = "Программа передач",
-                        quality = "1920×1080 50 FPS H.264", playing = true, isLive = true,
-                        onBack = {}, onPreviousFile = null, onNextFile = null, onToggleFavorite = {},
-                        onTimer = { timerClicks++ }, onViewMode = {}, onLastChannel = { previousClicks++ })
+                    PhonePlayerChrome(title = "Новости HD", subtitle = "Программа передач ".repeat(12),
+                        quality = details, playing = playing.value, isLive = true,
+                        onPlayPause = { playing.value = !playing.value }, onBack = {}, onPreviousFile = null, onNextFile = null, onToggleFavorite = {},
+                        infoEnabled = infoEnabled.value,
+                        onStreamInfo = { infoEnabled.value = !infoEnabled.value; infoClicks++ }, onTimer = { timerClicks++ }, onViewMode = {}, onLastChannel = { previousClicks++ })
                 }
             }
         }
-        for (dp in listOf(320, 720, 320)) {
+        for (dp in listOf(320, 720, 440, 480, 320)) {
             compose.runOnIdle { width.value = dp }
             compose.onNodeWithText("Новости HD").assertIsDisplayed()
+            val info = compose.onNodeWithContentDescription(appText(R.string.stream_info)).assertIsDisplayed()
+            val wasEnabled = infoEnabled.value
+            info.performClick()
+            if (wasEnabled) info.assertIsOff() else info.assertIsOn()
+            compose.onNodeWithText(details).assertIsDisplayed()
+            compose.onNodeWithContentDescription(appText(R.string.pause)).assertIsDisplayed().performClick()
+            compose.onNodeWithContentDescription(appText(R.string.play)).assertIsDisplayed().performClick()
             compose.onNodeWithContentDescription(appText(R.string.sleep_timer)).assertIsDisplayed().performClick()
             compose.onNodeWithContentDescription(appText(R.string.previous_channel)).assertIsDisplayed().performClick()
             compose.onNodeWithContentDescription(appText(R.string.video_view_mode)).assertIsDisplayed()
         }
-        compose.runOnIdle { assertTrue(timerClicks == 3 && previousClicks == 3) }
+        compose.runOnIdle { assertTrue(infoClicks == 5 && timerClicks == 5 && previousClicks == 5) }
     }
 
     @Test

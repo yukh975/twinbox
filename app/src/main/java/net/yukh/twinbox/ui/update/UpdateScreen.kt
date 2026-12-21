@@ -43,6 +43,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.yukh.twinbox.BuildConfig
+import net.yukh.twinbox.ui.common.HeaderBackButton
 import net.yukh.twinbox.ui.common.HintBar
 import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.isTvDevice
@@ -125,6 +126,7 @@ fun UpdateScreen(
             Modifier.fillMaxWidth().padding(start = pad, end = pad, top = 24.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            HeaderBackButton()
             Column(Modifier.weight(1f)) {
                 Text(appText(R.string.update), fontSize = 30.sp, color = TextMain)
                 Text(

@@ -330,6 +330,7 @@
     <string name="sort_date">По дате изменения (сначала новые)</string>
     <string name="sort_size">По размеру (сначала крупные)</string>
     <string name="player_auto">Автоматически</string>
+    <string name="iptv_buffering">Буферизация</string>
     <string name="buffered_time">В буфере %1$.1f с</string>
     <string name="timer_minutes">%1$d мин</string>
     <string name="timer_left">Осталось %1$d мин</string>

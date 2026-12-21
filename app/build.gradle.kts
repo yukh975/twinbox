@@ -12,46 +12,53 @@ plugins {
 }
 
 val fdroidBuild = providers.gradleProperty("fdroidBuild").map(String::toBoolean).getOrElse(false)
+val playBuild = providers.gradleProperty("playBuild").map(String::toBooleanStrict).getOrElse(false)
+require(!playBuild || !fdroidBuild) { "Choose either Google Play or F-Droid." }
+val selfUpdate = !fdroidBuild && !playBuild
 
 android {
     namespace = "net.yukh.twinbox"
-    compileSdk = 35
+    compileSdk = if (playBuild) 36 else 35
+    if (playBuild) {
+        buildToolsVersion = "35.0.0"
+        // The in-app language picker must work independently of device locales.
+        bundle.language.enableSplit = false
+        sourceSets.getByName("release").manifest.srcFile("src/play/AndroidManifest.xml")
+    }
     if (fdroidBuild) {
         buildToolsVersion = "35.0.0"
         sourceSets.getByName("release").manifest.srcFile("src/fdroid/AndroidManifest.xml")
     }
 
     defaultConfig {
-        buildConfigField("boolean", "FDROID", fdroidBuild.toString())
+        buildConfigField("boolean", "SELF_UPDATE", selfUpdate.toString())
+        buildConfigField("boolean", "GOOGLE_PLAY", playBuild.toString())
         applicationId = "net.yukh.twinbox"
         minSdk = 26
-        targetSdk = 35
-        // Версионирование: ГГ.ММ.ДД.N — дата сборки без лидирующих нулей
-        // + НЕПРЕРЫВНЫЙ номер сборки: он не сбрасывается с новой датой и означает
-        // «какая по счёту сборка сделана всего». Источник номера — файл
-        // build-number.txt (его увеличивает CI sha-тегом, локальные сборки — при
-        // каждом assemble через задачу bumpBuildNumber).
-        // versionCode монотонен: (ГГ*10000 + ММ*100 + ДД) * 100000 + N.
-        // ВАЖНО: номер увеличивается ТОЛЬКО при публикации релиза — вызовом
-        // `./gradlew bumpReleaseNumber` перед сборкой релиза (см. ниже).
-        // Обычные сборки (debug и пробные release) берут текущий номер и его
-        // НЕ меняют — поэтому релизы идут сплошной нумерацией: 51, 52, 53...
+        targetSdk = if (playBuild) 36 else 35
+        // Play 26.12.16.121 used 351796345. Increment independently of calendar rollovers.
+        // For Play, reserve each new number in build-number.txt before running CI.
         val datePart = (project.findProperty("appBuildDate") as String?) ?: todayYyMmDd()
         val explicit = (project.findProperty("appBuildNumber") as String?)?.toIntOrNull()
         val buildNumber = explicit ?: readBuildNumber()
         versionName = "$datePart.$buildNumber"
-        require(!fdroidBuild || (project.hasProperty("appBuildDate") && explicit != null)) {
-            "F-Droid builds require appBuildDate and appBuildNumber from the release tag."
+        require(selfUpdate || (project.hasProperty("appBuildDate") && explicit != null)) {
+            "Store builds require appBuildDate and appBuildNumber."
         }
         val vCode = datePart.split('.').let { (y, m, d) -> y.toInt() * 10000 + m.toInt() * 100 + d.toInt() } * 100_000L + buildNumber
-        versionCode = vCode.toInt()
+        versionCode = if (playBuild) {
+            require(buildNumber in 121..1_748_203_776)
+            351_796_224 + buildNumber
+        } else vCode.toInt()
+
         // для сравнения версий в приложении (long не зависит от знака 32-битного поля)
         buildConfigField("long", "APP_VERSION_CODE", "${vCode}L")
         buildConfigField("String", "APP_VERSION_NAME", "\"$versionName\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "APP_CHANNEL", "\"${project.findProperty("appChannel") ?: ""}\"")
-        buildConfigField("String", "RELEASE_KEY_HEX", "\"${project.findProperty("releaseKeyHex") ?: ""}\"")
-        buildConfigField("String", "EXPECTED_SIGNER_SHA256", "\"${project.findProperty("expectedCertSha256") ?: ""}\"")
+        fun updateProperty(name: String) = if (selfUpdate) project.findProperty(name) ?: "" else ""
+        buildConfigField("String", "APP_CHANNEL", "\"${updateProperty("appChannel")}\"")
+        buildConfigField("String", "RELEASE_KEY_HEX", "\"${updateProperty("releaseKeyHex")}\"")
+        buildConfigField("String", "EXPECTED_SIGNER_SHA256", "\"${updateProperty("expectedCertSha256")}\"")
     }
 
     // Подпись релиза — ТОЛЬКО боевым ключом. Ключ ищется так:
@@ -171,7 +178,7 @@ val stampUpdateConfig by tasks.registering {
         src.writeText(text)
     }
 }
-if (!fdroidBuild) tasks.named("preBuild") { dependsOn(stampUpdateConfig) }
+if (selfUpdate) tasks.named("preBuild") { dependsOn(stampUpdateConfig) }
 
 dependencies {
     val composeBom = platform(libs.androidx.compose.bom)
@@ -203,6 +210,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     // Тест пульта ТВ: настоящие ключи через систему и проверка, где фокус
     // (gradle :app:connectedDebugAndroidTest на эмуляторе).
+    testImplementation("junit:junit:4.13.2")
     androidTestImplementation(composeBom)
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.activity:activity-compose:1.9.3")

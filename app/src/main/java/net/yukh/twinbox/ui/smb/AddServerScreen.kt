@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.Server
 import net.yukh.twinbox.smb.SmbClient
+import net.yukh.twinbox.ui.common.HeaderBackButton
 import net.yukh.twinbox.ui.common.HintBar
 import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.TvTextField
@@ -75,6 +76,7 @@ fun AddServerScreen(
             Modifier.fillMaxWidth().padding(start = pad, end = pad, top = if (tv) 24.dp else 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            HeaderBackButton()
             Text(if (existing == null) appText(R.string.new_smb_server) else appText(R.string.edit_server), fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
         }
 

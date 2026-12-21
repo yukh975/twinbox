@@ -16,14 +16,19 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -97,7 +102,6 @@ import net.yukh.twinbox.ui.theme.TextMain
 
 private const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Twinbox/1.0"
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
     repo: AppRepo,
@@ -212,6 +216,11 @@ fun PlayerScreen(
             }
     }
 
+    DisposableEffect(exo, isTv) {
+        val guard = if (isTv) PausedLiveWindow(exo) else null
+        if (guard != null) exo.addListener(guard)
+        onDispose { if (guard != null) exo.removeListener(guard) }
+    }
     val capture = remember(exo) { ResumePreview(repo.previews) }
     var fileSession by remember(exo) { mutableLongStateOf(0L) }
     fun savePosition() {
@@ -475,7 +484,11 @@ fun PlayerScreen(
 
     LaunchedEffect(menu) { if (menu && returnControl == null && !playerOptionsOpen) playFocus.requestWhenReady() }
 
-    LaunchedEffect(osd, menu, listOpen, startChoice, barFocused, keyTick, playerOptionsOpen) {
+    // A saved diagnostics preference should not pin the controls on every new SMB file.
+    var infoPinned by remember(shareId, smbPath) { mutableStateOf(false) }
+    val keepInfoVisible = keepPlayerInfoVisible(state.showStreamInfo, shareId != null, infoPinned)
+    LaunchedEffect(osd, menu, listOpen, startChoice, barFocused, keyTick, playerOptionsOpen, keepInfoVisible, state.osdSeconds) {
+        if (keepInfoVisible) return@LaunchedEffect
         if (osd && !listOpen && !startChoice && !barFocused && !playerOptionsOpen) {
             delay(state.osdSeconds * 1000L)
             closeMenu()
@@ -494,7 +507,6 @@ fun PlayerScreen(
         channelsInGroup(channels, state.playbackChannelGroup.ifBlank { ALL_CHANNELS }, state.favoriteChannels, state.recentChannels)
             .takeIf { channel in it } ?: channels
     }
-    val audioCount = tracks.count { it.type == C.TRACK_TYPE_AUDIO }
 
     fun neighbour(delta: Int): TvChannel? {
         if (order.isEmpty()) return null
@@ -508,7 +520,7 @@ fun PlayerScreen(
         neighbour(delta)?.let(onSwitchChannel)
     }
 
-    LaunchedEffect(attempt, stoppedForStandby) {
+    LaunchedEffect(attempt, stoppedForStandby, isTv && playing) {
         if (attempt == 0 || stoppedForStandby) return@LaunchedEffect
         if (networkMedia != null) {
             delay(20_000L)
@@ -518,9 +530,19 @@ fun PlayerScreen(
             }
             return@LaunchedEffect
         }
-        if (!isTv) return@LaunchedEffect
-        // Startup no longer waits for the entire selected reserve.
-        delay(20_000L)
+        if (!isTv || !playing) return@LaunchedEffect
+        // A slow high-resolution stream can still be building its initial reserve.
+        var previousMs = 0L
+        repeat(4) {
+            delay(20_000L)
+            if (started || stoppedForStandby || !exo.playWhenReady || error.isNotBlank()) return@LaunchedEffect
+            val currentMs = exo.totalBufferedDuration
+            if (currentMs <= previousMs) {
+                unavailable = true
+                return@LaunchedEffect
+            }
+            previousMs = currentMs
+        }
         if (!stoppedForStandby && !started && error.isBlank()) unavailable = true
     }
 
@@ -630,7 +652,7 @@ fun PlayerScreen(
         }
     }
 
-    Box(
+    PlayerViewport(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
@@ -657,7 +679,7 @@ fun PlayerScreen(
                 if (e.type == KeyEventType.KeyDown) {
                     keyTick++
                     val media = !startChoice && when (e.key) {
-                        Key.MediaPlayPause -> { togglePlay(); true }
+                        Key.MediaPlayPause -> { if (e.nativeKeyEvent.repeatCount == 0) togglePlay(); true }
                         Key.MediaPlay -> { resumePlayback(); osd = true; true }
                         Key.MediaPause -> { pausePlayback(); osd = true; true }
                         Key.MediaStop -> { exitPlayback(); true }
@@ -681,6 +703,7 @@ fun PlayerScreen(
                     } else if (e.type == KeyEventType.KeyUp) {
                         when {
                             !isTv -> openMenu()
+                            !playing -> togglePlay()
                             else -> osd = !osd
                         }
                     }
@@ -707,7 +730,7 @@ fun PlayerScreen(
                     Key.DirectionDown -> {
                         when {
                             !isTv -> step(-1, large = true)
-                            osd -> runCatching { viewModeFocus.requestFocus() }
+                            osd -> runCatching { playFocus.requestFocus() }
                             else -> osd = true
                         }
                         true
@@ -719,7 +742,7 @@ fun PlayerScreen(
                 }
             },
     ) {
-        VideoSurface(exo, playing, videoSize, state.videoViewMode, state.subtitlePercent, state.subtitleColor, capture)
+        VideoSurface(exo, playing, videoSize, state.videoViewMode, state.subtitlePercent, state.subtitleColor, capture, iptv = isTv)
         // Жесты по видео (под OSD): тап — показать/скрыть, двойной — выход.
         // На телефоне в эфире: долгий тап — список, горизонтальный свайп — канал±.
         Box(
@@ -776,38 +799,15 @@ fun PlayerScreen(
         }
 
         if (!phone && isTv && osd && !listOpen && !playerOptionsOpen && error.isBlank()) {
-            FlowRow(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .tvSafeAreaPadding()
-                    .onFocusChanged { barFocused = it.hasFocus }
-                    .onPreviewKeyEvent { e ->
-                        if (e.key != Key.DirectionUp || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        runCatching { focusRoot.requestFocus() }
-                        true
-                    },
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PillButton(
-                    appText(R.string.video_view_mode),
-                    { scaleOpen = true },
-                    focusRequester = viewModeFocus,
-                )
-                channel?.let { current ->
-                    PillButton(
-                        appText(if (current.name in state.favoriteChannels) R.string.remove_from_favorites else R.string.add_to_favorites),
-                        { repo.toggleFavoriteChannel(current.name) },
-                    )
-                }
-                PillButton(appText(R.string.sleep_timer), { timerOpen = true }, focusRequester = timerFocus)
-                previousChannel?.let { previous ->
-                    PillButton(appText(R.string.previous_channel), { onSwitchChannel(previous) })
-                }
-                if (audioCount > 1) {
-                    TrackSwitchBar(tracks, currentAudio, currentSubs, null, ::pickTrack, subtitles = false)
-                }
-            }
+            LiveControls(
+                playing, playFocus, viewModeFocus, timerFocus, focusRoot,
+                tracks, currentAudio, currentSubs, previousChannel,
+                favorite = channel?.name in state.favoriteChannels,
+                toggleFavorite = channel?.let { current -> { repo.toggleFavoriteChannel(current.name) } },
+                togglePlay = ::togglePlay, pickTrack = ::pickTrack, onSwitchChannel = onSwitchChannel,
+                openScale = { scaleOpen = true }, openTimer = { timerOpen = true },
+                onFocus = { barFocused = it },
+            )
         }
 
         if (startChoice && !isTv) {
@@ -832,7 +832,7 @@ fun PlayerScreen(
         }
 
         if (osd && !listOpen && !startChoice && !playerOptionsOpen && error.isBlank()) {
-            val displayedQuality = if (state.showStreamInfo && !stoppedForStandby) {
+            val displayedQuality = if (state.showStreamInfo && !stoppedForStandby && (phone || !isTv || playing)) {
                 var details by remember(exo) { mutableStateOf(streamDetails(exo)) }
                 LaunchedEffect(exo) {
                     while (true) {
@@ -887,6 +887,12 @@ fun PlayerScreen(
                     onPrevChannel = { switchChannel(-1) },
                     onNextChannel = { switchChannel(+1) },
                     onChannelList = { listOpen = true },
+                    infoEnabled = state.showStreamInfo,
+                    onStreamInfo = {
+                        infoPinned = !state.showStreamInfo
+                        repo.setStreamInfo(infoPinned)
+                        keyTick++
+                    },
                     favorite = channel?.name in state.favoriteChannels,
                     onToggleFavorite = channel?.let { current -> { repo.toggleFavoriteChannel(current.name) } },
                     onViewMode = { scaleOpen = true },
@@ -937,6 +943,16 @@ fun PlayerScreen(
             }
         }
 
+        if (isTv && playing && iptvLoad != null && !stoppedForStandby && !unavailable &&
+            !listOpen && !playerOptionsOpen && error.isBlank()) {
+            LiveBufferIndicator(exo, iptvLoad, started, bufferSec, phone)
+        }
+
+        if (isTv && !playing && !stoppedForStandby && !unavailable && !listOpen &&
+            !playerOptionsOpen && error.isBlank()) {
+            LivePauseIndicator(exo, phone)
+        }
+
         if (!phone && !isTv && !playing && !osd && !startChoice && error.isBlank()) {
             Text(
                 "❚❚",
@@ -950,13 +966,16 @@ fun PlayerScreen(
             )
         }
 
+        val optionsActions: @Composable () -> Unit = {
+            if (phone) PlayerOptionsBack(::closeViewModes)
+        }
         if (timerOpen) {
             Box(Modifier.fillMaxSize().tvSafeAreaPadding()) {
                 val remaining = ((deadline - SystemClock.elapsedRealtime() + 59_999) / 60_000).coerceAtLeast(0)
                 val title = appText(R.string.sleep_timer) + if (remaining > 0) " · " + appText(R.string.timer_left, remaining) else ""
                 ChoiceScreen(title, listOf(0, 15, 30, 60, 90, 120), 0,
                     label = { if (it == 0) appText(R.string.off) else appText(R.string.timer_minutes, it) },
-                    showSelection = false,
+                    showSelection = false, actions = optionsActions,
                 ) { minutes ->
                     deadline = if (minutes == 0) 0L else SystemClock.elapsedRealtime() + minutes * 60_000L
                     repo.sleepDeadlineMs = deadline
@@ -966,7 +985,7 @@ fun PlayerScreen(
         }
         if (scaleOpen) {
             Box(Modifier.fillMaxSize().tvSafeAreaPadding()) {
-                VideoViewModeScreen(state.videoViewMode) { mode ->
+                VideoViewModeScreen(state.videoViewMode, actions = optionsActions) { mode ->
                     repo.setVideoViewMode(mode)
                     closeViewModes()
                 }
@@ -1030,3 +1049,149 @@ private fun streamQuality(exo: ExoPlayer): String {
     if (f.bitrate > 0) parts += appText(R.string.label_1_1f_mbps, f.bitrate / 1e6)
     return parts.joinToString(" · ")
 }
+
+// Keep the overlay composition separate from player setup and remote key handling.
+@Composable
+private fun PlayerViewport(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+    Box(modifier, content = content)
+}
+
+internal fun bufferPercent(bufferedMs: Long, thresholdMs: Int): Int? {
+    if (thresholdMs <= 0 || bufferedMs >= thresholdMs) return null
+    return (bufferedMs.coerceAtLeast(0) * 100 / thresholdMs).toInt()
+}
+
+internal fun lowBufferPercent(bufferedMs: Long, bufferSec: Int): Int? {
+    val capacityMs = bufferSec * 1000
+    return if (bufferedMs < capacityMs / 10) bufferPercent(bufferedMs, capacityMs) else null
+}
+
+@Composable
+private fun BoxScope.LiveBufferIndicator(
+    exo: ExoPlayer, load: IptvStartup, started: Boolean, bufferSec: Int, phone: Boolean,
+) {
+    var state by remember(exo) { mutableIntStateOf(exo.playbackState) }
+    DisposableEffect(exo) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) { state = playbackState }
+        }
+        exo.addListener(listener)
+        state = exo.playbackState
+        onDispose { exo.removeListener(listener) }
+    }
+    val running = state == Player.STATE_READY
+    if (!running && state != Player.STATE_BUFFERING) return
+    // Observation only. A low reserve must never force a pause or a seek.
+    fun progress(): Int? {
+        val ms = exo.totalBufferedDuration
+        return when {
+            running -> lowBufferPercent(ms, bufferSec)
+            !started -> bufferPercent(ms, load.startupMs)
+            else -> bufferPercent(ms, minOf(bufferSec, 5) * 1000) ?: lowBufferPercent(ms, bufferSec)
+        }
+    }
+    var percent by remember(exo, state, started) { mutableStateOf(progress()) }
+    LaunchedEffect(exo, state, started) {
+        while (true) {
+            percent = progress()
+            delay(if (running) 400L else 150L)
+        }
+    }
+    val value = percent ?: return
+    val position = if (running && !phone) Modifier.align(Alignment.TopCenter).tvSafeAreaPadding().padding(top = 12.dp)
+        else Modifier.align(Alignment.Center)
+    Row(
+        position.background(Color(0xDF0B0E12), RoundedCornerShape(9.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CircularProgressIndicator(Modifier.size(if (phone) 17.dp else 20.dp), color = Accent, strokeWidth = 2.dp)
+        Text(appText(R.string.iptv_buffering) + "  $value%", color = TextMain, fontSize = if (phone) 12.sp else 14.sp)
+    }
+}
+
+@Composable
+private fun BoxScope.LivePauseIndicator(exo: ExoPlayer, phone: Boolean) {
+    // Pause keeps the prepared source loading. Show only media actually queued in RAM.
+    var bufferedMs by remember(exo) { mutableLongStateOf(exo.totalBufferedDuration) }
+    LaunchedEffect(exo) {
+        while (true) {
+            delay(500)
+            bufferedMs = exo.totalBufferedDuration
+        }
+    }
+    Text(
+        appText(R.string.paused) + "  ·  " +
+            appText(R.string.buffered_time, bufferedMs.coerceAtLeast(0) / 1000.0),
+        color = TextMain,
+        fontSize = if (phone) 15.sp else 19.sp,
+        modifier = Modifier.align(Alignment.Center)
+            .background(Color(0xDF0B0E12), RoundedCornerShape(10.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    )
+}
+
+@Composable
+private fun BoxScope.LiveControls(
+    playing: Boolean,
+    playFocus: FocusRequester,
+    viewModeFocus: FocusRequester,
+    timerFocus: FocusRequester,
+    focusRoot: FocusRequester,
+    tracks: List<TrackChoice>,
+    currentAudio: Int,
+    currentSubs: Int,
+    previousChannel: TvChannel?,
+    favorite: Boolean,
+    toggleFavorite: (() -> Unit)?,
+    togglePlay: () -> Unit,
+    pickTrack: (TrackChoice?) -> Unit,
+    onSwitchChannel: (TvChannel) -> Unit,
+    openScale: () -> Unit,
+    openTimer: () -> Unit,
+    onFocus: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .align(Alignment.BottomEnd)
+            .tvSafeAreaPadding()
+            .horizontalScroll(rememberScrollState())
+            .onFocusChanged { onFocus(it.hasFocus) }
+            .onPreviewKeyEvent { e ->
+                if (e.key != Key.DirectionUp || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                runCatching { focusRoot.requestFocus() }
+                true
+            },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PillButton(
+            appText(if (playing) R.string.pause else R.string.play),
+            togglePlay,
+            modifier = Modifier.width(100.dp),
+            focusRequester = playFocus,
+        )
+        PillButton(
+            appText(R.string.video_view_mode),
+            openScale,
+            focusRequester = viewModeFocus,
+        )
+        toggleFavorite?.let {
+            PillButton(
+                appText(if (favorite) R.string.remove_from_favorites else R.string.add_to_favorites),
+                toggleFavorite,
+            )
+        }
+        PillButton(appText(R.string.sleep_timer), openTimer, focusRequester = timerFocus)
+        previousChannel?.let { previous ->
+            PillButton(appText(R.string.previous_channel), { onSwitchChannel(previous) })
+        }
+        if (tracks.count { it.type == C.TRACK_TYPE_AUDIO } > 1) {
+            TrackSwitchBar(tracks, currentAudio, currentSubs, null, pickTrack, subtitles = false)
+        }
+    }
+}
+
+internal fun keepPlayerInfoVisible(enabled: Boolean, smb: Boolean, pinned: Boolean): Boolean =
+    enabled && (!smb || pinned)

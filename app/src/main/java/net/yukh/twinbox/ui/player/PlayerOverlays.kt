@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.FastForward
@@ -53,7 +54,10 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -86,6 +90,7 @@ import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.isTvDevice
 import net.yukh.twinbox.ui.common.tvSafeAreaPadding
 import net.yukh.twinbox.ui.common.requestWhenReady
+import net.yukh.twinbox.ui.theme.Bg
 import net.yukh.twinbox.ui.theme.Accent
 import net.yukh.twinbox.ui.theme.TextDim
 import net.yukh.twinbox.ui.theme.TextMain
@@ -129,6 +134,8 @@ fun PhonePlayerChrome(
     onPrevChannel: () -> Unit = {},
     onNextChannel: () -> Unit = {},
     onChannelList: () -> Unit = {},
+    infoEnabled: Boolean = false,
+    onStreamInfo: () -> Unit,
     favorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     onViewMode: () -> Unit,
@@ -140,8 +147,15 @@ fun PhonePlayerChrome(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        val showLogo = logoUrl.isNotBlank() && maxWidth >= 400.dp
-        val headerTextHeight = maxHeight * 0.45f
+        // Use current density even when a foldable changes scale without changing pixel bounds.
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val availableWidth = with(density) { constraints.maxWidth.toDp() }
+        val availableHeight = with(density) { constraints.maxHeight.toDp() }
+        val compactHeader = availableWidth < 440.dp
+        val showLogo = logoUrl.isNotBlank() && availableWidth >= 540.dp
+        val actionGap = if (availableWidth >= 480.dp) 16.dp else 8.dp
+        val target = if (availableWidth >= 480.dp) 52.dp else 48.dp
+        val headerTextHeight = availableHeight * 0.30f
         // Пустое место по центру — как в Kodi: тап скрывает OSD, кнопки сверху/снизу ловят клики сами.
         Box(
             Modifier
@@ -153,9 +167,22 @@ fun PhonePlayerChrome(
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color(0x00000000))))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .background(Color(0xF013181B), RoundedCornerShape(10.dp))
+                .padding(8.dp),
         ) {
+            val heading: @Composable (Modifier) -> Unit = { modifier ->
+                Column(
+                    modifier
+                        .heightIn(max = headerTextHeight)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(title, fontSize = 16.sp, color = TextMain)
+                    if (subtitle.isNotBlank()) {
+                        Text(subtitle, fontSize = 13.sp, color = Color(0xFFE0E4E1))
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PhoneIconButton(Icons.AutoMirrored.Filled.ArrowBack, appText(R.string.back_164), onBack)
                 Spacer(Modifier.width(10.dp))
@@ -169,28 +196,39 @@ fun PhonePlayerChrome(
                     )
                     Spacer(Modifier.width(10.dp))
                 }
-                Column(
-                    Modifier.weight(1f)
-                        .heightIn(max = headerTextHeight)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(title, fontSize = 16.sp, color = TextMain)
-                    if (subtitle.isNotBlank()) {
-                        Text(subtitle, fontSize = 12.sp, color = TextDim)
+                if (compactHeader) Spacer(Modifier.weight(1f)) else heading(Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(actionGap)) {
+                    if (isLive && onToggleFavorite != null) {
+                        PhoneIconButton(
+                            if (favorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                            appText(if (favorite) R.string.remove_from_favorites else R.string.add_to_favorites),
+                            onToggleFavorite, target,
+                        )
                     }
-                    if (quality.isNotBlank()) {
-                        Text(quality, fontSize = 11.sp, color = Accent)
+                    Box(
+                        Modifier.size(target).buttonSurface()
+                            .then(if (infoEnabled) Modifier.background(Accent) else Modifier)
+                            .toggleable(infoEnabled, role = Role.Switch) { onStreamInfo() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (infoEnabled) Icons.Filled.Info else Icons.Outlined.Info,
+                            appText(R.string.stream_info),
+                            tint = if (infoEnabled) Bg else TextMain,
+                            modifier = Modifier.size(26.dp),
+                        )
                     }
+                    PhoneIconButton(Icons.Filled.Bedtime, appText(R.string.sleep_timer), onTimer, target)
+                    PhoneIconButton(Icons.Filled.Settings, appText(R.string.video_view_mode), onViewMode, target)
                 }
-                if (isLive && onToggleFavorite != null) {
-                    PhoneIconButton(
-                        if (favorite) Icons.Filled.Star else Icons.Filled.StarBorder,
-                        appText(if (favorite) R.string.remove_from_favorites else R.string.add_to_favorites),
-                        onToggleFavorite,
-                    )
-                }
-                PhoneIconButton(Icons.Filled.Timer, appText(R.string.sleep_timer), onTimer)
-                PhoneIconButton(Icons.Filled.Settings, appText(R.string.video_view_mode), onViewMode)
+            }
+            if (compactHeader) heading(Modifier.fillMaxWidth().padding(top = 4.dp))
+            // Keep diagnostics outside the scrollable guide text on narrow screens.
+            if (quality.isNotBlank()) {
+                Text(
+                    quality, fontSize = 14.sp, color = Color.White,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
             }
         }
 
@@ -213,6 +251,11 @@ fun PhonePlayerChrome(
                     // Как пульт: вверх = следующий канал, вниз = предыдущий.
                     onLastChannel?.let { PhoneIconButton(Icons.Filled.SkipPrevious, appText(R.string.previous_channel), it) }
                     PhoneIconButton(Icons.Filled.KeyboardArrowDown, "CH−", onPrevChannel)
+                    PhoneIconButton(
+                        if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        appText(if (playing) R.string.pause else R.string.play),
+                        onPlayPause,
+                    )
                     PhoneIconButton(Icons.AutoMirrored.Filled.List, appText(R.string.list_234), onChannelList)
                     PhoneIconButton(Icons.Filled.KeyboardArrowUp, "CH+", onNextChannel)
                 } else {
@@ -251,9 +294,9 @@ fun PhonePlayerChrome(
 }
 
 @Composable
-private fun PhoneIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun PhoneIconButton(icon: ImageVector, label: String, onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 42.dp) {
     Box(
-        Modifier.size(42.dp).buttonSurface().clickable(onClick = onClick),
+        Modifier.size(size).buttonSurface().clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, label, tint = TextMain, modifier = Modifier.size(23.dp))
@@ -348,7 +391,7 @@ fun PlayerOsd(
                 }
             }
             Spacer(Modifier.weight(1f))
-            Text(if (playing) "" else appText(R.string.paused), fontSize = 22.sp, color = Accent)
+            if (channel == null && !playing) Text(appText(R.string.paused), fontSize = 22.sp, color = Accent)
         }
     }
 }
@@ -410,7 +453,7 @@ fun FileControls(
             ControlButton(Icons.Filled.Stop, appText(R.string.stop), onStop)
             ControlButton(Icons.Filled.FastForward, appText(R.string.forward), onForward)
             if (onNextFile != null) ControlButton(Icons.Filled.SkipNext, appText(R.string.next), onNextFile)
-            ControlButton(Icons.Filled.Timer, appText(R.string.sleep_timer), onTimer, timerFocus)
+            ControlButton(Icons.Filled.Bedtime, appText(R.string.sleep_timer), onTimer, timerFocus)
             ControlButton(Icons.Filled.AspectRatio, appText(R.string.video_view_mode), onViewMode, viewModeFocus)
             val audio = tracks.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
             val subs = tracks.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT }
@@ -685,5 +728,19 @@ fun ResumeDialog(
                 }
             }
         }
+    }
+}
+
+
+@Composable
+internal fun PlayerOptionsBack(onBack: () -> Unit) {
+    Row(
+        Modifier.buttonSurface().clickable(onClick = onBack)
+            .heightIn(min = 48.dp).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = TextMain)
+        Text(appText(R.string.back_164), color = TextMain, fontSize = 16.sp)
     }
 }

@@ -4,6 +4,7 @@ import net.yukh.twinbox.appText
 import net.yukh.twinbox.ui.common.buttonSurface
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import net.yukh.twinbox.BuildConfig
 import net.yukh.twinbox.R
 import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.HomeSection
@@ -270,7 +272,7 @@ fun HomeScreen(
             Tile(
                 stringResource(R.string.about_app_title),
                 Icons.Filled.Info,
-                stringResource(R.string.about_app_subtitle),
+                stringResource(if (BuildConfig.GOOGLE_PLAY) R.string.about_play_subtitle else R.string.about_app_subtitle),
                 autoFocus = tv && focusedTile == 4,
                 modifier = if (firstShelf != null) tileMod.onPreviewKeyEvent { event ->
                     if (event.key != Key.DirectionDown || event.type != KeyEventType.KeyDown) {
@@ -322,7 +324,7 @@ fun HomeScreen(
                         val preview by repo.previews.file.collectAsState()
                         if (preview != null) {
                             AsyncImage(preview, null,
-                                Modifier.width(if (tv) 144.dp else 96.dp).padding(end = 12.dp))
+                                Modifier.width(if (tv) 144.dp else 96.dp).padding(end = 12.dp).aspectRatio(16f / 9f))
                         }
                         Column(Modifier.weight(1f)) {
                             Text(file.substringAfterLast('/'), fontSize = 16.sp, color = TextMain)

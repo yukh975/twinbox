@@ -4,6 +4,22 @@
 
 [README](README.md)
 
+## 26.12.20.123 — IPTV category settings and SMB controls
+
+- You can hide or show adult categories from your playlist again in Settings → IPTV. The channel list updates without downloading the playlist again.
+- When you open an SMB file, the controls hide after the timeout set in Settings, even if stream information was already enabled.
+
+## 26.12.18.122 — Settings navigation and playback information
+
+- Use the new Back button to return from a settings section.
+- Stream information stays on screen until you turn it off. The information button is highlighted when diagnostics are on. The sleep timer has a distinct icon.
+- On phones, the buffering indicator now appears in the centre of the video.
+
+## 26.12.16.121 — Google Play testing for phones and Android TV
+
+- Twinbox now receives updates through Google Play in the closed test. We also updated the app icon and splash screen.
+- On Android TV, open About and scan the QR code to read the privacy policy on your phone.
+
 ## 26.12.15.119 — IPTV startup and SMB previews
 
 - Full HD and 4K IPTV channels normally start when half the selected buffer is ready. SD and HD keep their quick start. A single compact indicator shows startup progress and warns below 10% during playback without pausing the channel.

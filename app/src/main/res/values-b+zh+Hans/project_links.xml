@@ -22,4 +22,7 @@
     <string name="project_xui_description">在手机上管理 3X-UI 面板</string>
     <string name="app_language">应用语言</string>
     <string name="system_language">跟随系统</string>
+    <string name="privacy_policy">隐私政策</string>
+    <string name="about_play_subtitle">版本和隐私政策</string>
+    <string name="privacy_url">https://twinbox.yukh.net/zh/privacy/</string>
 </resources>

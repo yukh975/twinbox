@@ -74,6 +74,7 @@ import net.yukh.twinbox.smb.SmbMediaInfo
 import net.yukh.twinbox.ui.common.AutoFocus
 import net.yukh.twinbox.ui.common.EmptyState
 import net.yukh.twinbox.ui.common.FocusRow
+import net.yukh.twinbox.ui.common.HeaderBackButton
 import net.yukh.twinbox.ui.common.HintBar
 import net.yukh.twinbox.ui.common.OK_HOLD
 import net.yukh.twinbox.ui.common.PillButton
@@ -302,7 +303,10 @@ private fun BrowserScreen(
     val tv = isTvDevice()
     Column(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(Modifier.fillMaxWidth().padding(start = pad, end = pad, top = if (tv) 24.dp else 12.dp, bottom = 8.dp)) {
-            Text(share.name, fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HeaderBackButton()
+                Text(share.name, fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
+            }
             Text(
                 "smb://${share.host}/${share.share}" + if (path.isBlank()) "" else "/$path",
                 modifier = if (tv) Modifier else Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),

@@ -327,6 +327,7 @@
     <string name="sort_date">Modified (newest first)</string>
     <string name="sort_size">Size (largest first)</string>
     <string name="player_auto">Automatic</string>
+    <string name="iptv_buffering">Buffering</string>
     <string name="buffered_time">Buffered %1$.1f s</string>
     <string name="timer_minutes">%1$d min</string>
     <string name="timer_left">Remaining time %1$d min</string>

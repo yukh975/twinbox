@@ -22,9 +22,13 @@ internal class ResumePreview(private val cache: ResumePreviewCache) {
         try {
             PixelCopy.request(view, image, { result ->
                 if (result == PixelCopy.SUCCESS) cache.save(card, image)
-                else image.recycle()
+                else {
+                    if (requested == card) requested = null
+                    image.recycle()
+                }
             }, Handler(Looper.getMainLooper()))
         } catch (_: IllegalArgumentException) {
+            requested = null
             image.recycle() // Surface detached during navigation.
         }
     }

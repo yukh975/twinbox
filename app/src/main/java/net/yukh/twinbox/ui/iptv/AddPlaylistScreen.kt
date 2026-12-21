@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import net.yukh.twinbox.ui.common.HeaderBackButton
 import net.yukh.twinbox.ui.common.HintBar
 import net.yukh.twinbox.ui.common.ImportLinkBlock
 import net.yukh.twinbox.ui.common.PillButton
@@ -56,6 +57,7 @@ fun AddPlaylistScreen(
             Modifier.fillMaxWidth().padding(start = pad, end = pad, top = if (tv) 24.dp else 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            HeaderBackButton()
             Text(appText(R.string.playlist), fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
         }
 

@@ -22,12 +22,14 @@ class IptvLiveStartTest {
     private fun firstRequestedSegment(
         forceOldOffset: Boolean, safeReserve: Boolean = false, bufferSec: Int = 30,
         count: Int = 30, seconds: Int = 2, target: Int = seconds,
-        verifyBuffer: Boolean = false, conservativeStart: Boolean = false,
+        verifyBuffer: Boolean = false, conservativeStart: Boolean = false, pauseToFill: Boolean = false, rolling: Boolean = false, latePause: Boolean = false,
     ): Int {
         val server = ServerSocket(0)
         val closed = AtomicBoolean(false)
         val segment = AtomicInteger(-1)
+        val latest = AtomicInteger(-1)
         val requested = CountDownLatch(1)
+        val allowMore = CountDownLatch(if (pauseToFill) 1 else 0)
         fun playlist(first: Int) = buildString {
             append("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:$target\n#EXT-X-MEDIA-SEQUENCE:$first\n")
             repeat(count) { append("#EXTINF:$seconds.0,\nsegment${first + it}.ts\n") }
@@ -45,11 +47,13 @@ class IptvLiveStartTest {
                         val path = reader.readLine().split(' ')[1]
                         while (!reader.readLine().isNullOrEmpty()) { }
                         val index = Regex("segment(\\d+)\\.ts").find(path)?.groupValues?.get(1)?.toInt()
+                        if (index != null && segment.get() >= 0) allowMore.await(10, TimeUnit.SECONDS)
                         val body = if (index == null) {
                             val now = android.os.SystemClock.elapsedRealtime()
                             if (start == 0L) start = now
                             playlist(((now - start) / (seconds * 1000L)).toInt())
                         } else if (verifyBuffer) audio else byteArrayOf()
+                        if (index != null) latest.set(index)
                         if (index != null && segment.compareAndSet(-1, index)) requested.countDown()
                         val status = if (index == null || verifyBuffer) "200 OK" else "404 Not Found"
                         val header = "HTTP/1.1 $status\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
@@ -65,6 +69,7 @@ class IptvLiveStartTest {
                 val exo = ExoPlayer.Builder(instrumentation.targetContext)
                     .setLoadControl(iptvLoadControl(bufferSec, 96 * 1024 * 1024)).build()
                 player = exo
+                if (!latePause) exo.addListener(PausedLiveWindow(exo))
                 val item = MediaItem.Builder().setUri("http://127.0.0.1:${server.localPort}/live.m3u8")
                 if (forceOldOffset) item.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(60_000).build())
                 val source = HlsMediaSource.Factory(DefaultHttpDataSource.Factory()).createMediaSource(item.build())
@@ -74,6 +79,27 @@ class IptvLiveStartTest {
             }
             assertTrue("No HLS media request", requested.await(15, TimeUnit.SECONDS))
             if (verifyBuffer) {
+                var pausedAt = 0L
+                if (pauseToFill) {
+                    val deadline = System.currentTimeMillis() + 6000
+                    while (pausedAt < 100 && System.currentTimeMillis() < deadline) {
+                        instrumentation.runOnMainSync {
+                            if (player!!.isPlaying && player!!.currentPosition >= 100) {
+                                player!!.pause()
+                                pausedAt = player!!.currentPosition
+                                assertTrue(player!!.totalBufferedDuration < 3000)
+                            }
+                        }
+                        Thread.sleep(50)
+                    }
+                    assertTrue("Did not start on the first segment", pausedAt >= 100)
+                    // The playback thread acknowledges pause asynchronously.
+                    instrumentation.runOnMainSync {
+                        assertFalse(player!!.isPlaying)
+                        pausedAt = player!!.currentPosition
+                    }
+                    allowMore.countDown()
+                }
                 var buffered = 0L
                 val required = minOf(count * seconds, bufferSec) * 1000L - 1000
                 val until = System.currentTimeMillis() + 8000
@@ -82,14 +108,61 @@ class IptvLiveStartTest {
                     Thread.sleep(50)
                 }
                 assertTrue("Peak buffered duration: $buffered ms", buffered >= required)
+                if (rolling) {
+                    if (latePause) {
+                        Thread.sleep(18_000)
+                        instrumentation.runOnMainSync {
+                            val exo = player!!
+                            assertTrue(exo.currentPosition + exo.totalBufferedDuration < 0)
+                            exo.addListener(PausedLiveWindow(exo))
+                        }
+                        Thread.sleep(6_000)
+                    } else Thread.sleep(22_000)
+                    val before = latest.get()
+                    instrumentation.runOnMainSync {
+                        assertFalse(player!!.playWhenReady)
+                        assertTrue("Paused buffer: ${player!!.totalBufferedDuration}", player!!.totalBufferedDuration >= 7000)
+                        player!!.play()
+                    }
+                    repeat(24) {
+                        Thread.sleep(500)
+                        instrumentation.runOnMainSync {
+                            assertNull(player!!.playerError)
+                            assertTrue("Playing buffer: ${player!!.totalBufferedDuration}", player!!.totalBufferedDuration > 5000)
+                        }
+                    }
+                    assertTrue("Expected new requests while playing", latest.get() >= before + 4)
+                } else if (pauseToFill) {
+                    instrumentation.runOnMainSync {
+                        assertTrue(kotlin.math.abs(pausedAt - player!!.currentPosition) < 50)
+                        assertFalse(player!!.playWhenReady)
+                        player!!.play()
+                    }
+                    Thread.sleep(750)
+                    instrumentation.runOnMainSync {
+                        assertTrue(player!!.isPlaying)
+                        assertTrue(player!!.currentPosition in (pausedAt + 1)..(pausedAt + 2500))
+                        assertTrue(player!!.totalBufferedDuration > 40_000)
+                    }
+                }
             }
             return segment.get()
         } finally {
             instrumentation.runOnMainSync { player?.release() }
+            allowMore.countDown()
             closed.set(true)
             server.close()
             worker.join(1000)
         }
+    }
+
+    @Test fun expiredTailRestartsLoadingWhileStillPaused() {
+        firstRequestedSegment(false, true, 5, 6, 2, verifyBuffer = true, pauseToFill = true,
+            rolling = true, latePause = true)
+    }
+
+    @Test fun rollingPauseKeepsLoadingThroughResume() {
+        firstRequestedSegment(false, true, 5, 6, 2, verifyBuffer = true, pauseToFill = true, rolling = true)
     }
 
     @Test fun thirtySecondReserveStartsNearLiveEdgeWithoutForcingOldSegments() {
@@ -100,6 +173,10 @@ class IptvLiveStartTest {
     }
     @Test fun fortyFiveSecondsCanActuallyLoadOnALongWindow() {
         assertEquals(7, firstRequestedSegment(false, true, 45, 30, 2, verifyBuffer = true))
+    }
+
+    @Test fun pauseFillsBufferAndResumeKeepsThePosition() {
+        firstRequestedSegment(false, true, 45, 30, 2, verifyBuffer = true, pauseToFill = true)
     }
 
     @Test fun sixtySecondSettingLoadsTheWholeMinute() {
