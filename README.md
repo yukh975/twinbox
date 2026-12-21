@@ -7,7 +7,7 @@
 A lightweight IPTV, SMB and DLNA media player for Android TV and Android phones.
 
 The Android app and cloud backup server are open source under [Apache 2.0](LICENSE).
-Source version **26.12.20.123**.
+Source version **26.12.21.125**.
 
 - IPTV: add a playlist URL (M3U / Xtream / provider `get.php` links), groups,
   channel numbers, logos, XMLTV EPG.
@@ -36,7 +36,7 @@ Use OpenJDK 17, Android SDK Platform 36 and Build Tools 35.0.0.
 To build a local debug APK with the Google Play configuration, run
 
 ```sh
-./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.20 -PappBuildNumber=123
+./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.21 -PappBuildNumber=125
 ```
 
 For a separate F-Droid build, see the [build instructions](docs/fdroid/build.md).

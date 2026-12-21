@@ -8,7 +8,7 @@
 
 Исходный код приложения и сервера облачного резервного копирования открыт
 под лицензией [Apache 2.0](LICENSE). В этом репозитории опубликованы исходники
-Twinbox **26.12.20.123**.
+Twinbox **26.12.21.125**.
 
 - IPTV. Добавляйте плейлисты по ссылке (M3U, Xtream или `get.php` провайдера).
   Поддерживаются группы, номера и логотипы каналов, а также программа XMLTV.
@@ -40,7 +40,7 @@ Twinbox доступен участникам [закрытого тестиро
 Чтобы собрать отладочный APK с настройками Google Play, выполните команду
 
 ```sh
-./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.20 -PappBuildNumber=123
+./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.21 -PappBuildNumber=125
 ```
 
 Для F-Droid доступна [отдельная инструкция по сборке](docs/fdroid/build.md).

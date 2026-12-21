@@ -7,7 +7,7 @@
 适用于 Android TV 和安卓手机的轻量级 IPTV、SMB 和 DLNA 播放器。
 
 安卓应用和云备份服务的源代码均采用 [Apache 2.0](LICENSE) 许可证。
-本仓库包含 Twinbox **26.12.20.123** 的源代码。
+本仓库包含 Twinbox **26.12.21.125** 的源代码。
 
 - IPTV：通过 M3U、Xtream 或服务提供商的 `get.php` 链接添加播放列表。
   支持频道分组、频道编号、台标和 XMLTV 节目单。
@@ -35,7 +35,7 @@ Twinbox 正在进行 [Google Play 封闭测试](https://twinbox.yukh.net/zh/#alp
 运行以下命令，使用 Google Play 配置构建本地调试版 APK。
 
 ```sh
-./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.20 -PappBuildNumber=123
+./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.21 -PappBuildNumber=125
 ```
 
 如需构建 F-Droid 版本，请参阅[构建说明](docs/fdroid/build.md)。

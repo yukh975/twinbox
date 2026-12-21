@@ -1,8 +1,16 @@
 package net.yukh.twinbox.ui.player
 
 /** Все нажатия в серии отсчитываются от одной позиции, в том числе при смене направления. */
-internal data class SkipSteps(val origin: Long, val count: Int = 0, val large: Boolean = false) {
-    fun press(direction: Int) = copy(count = count + direction)
+internal data class SkipSteps(
+    val origin: Long,
+    val count: Int = 0,
+    val large: Boolean = false,
+    // Switching step size moves the preview origin, but playback has not sought yet.
+    val startPosition: Long = origin,
+) {
+    fun press(direction: Int, large: Boolean = this.large, duration: Long = 0L) =
+        if (large == this.large) copy(count = count + direction)
+        else copy(origin = target(duration), count = direction, large = large)
 
     fun target(duration: Long): Long {
         val n = kotlin.math.abs(count)
@@ -14,7 +22,7 @@ internal data class SkipSteps(val origin: Long, val count: Int = 0, val large: B
 
     companion object {
         const val DELAY_MS = 750L
-        private val largeSteps = longArrayOf(0, 60, 180, 300, 600, 1800)
+        private val largeSteps = longArrayOf(0, 300, 600, 900, 1800, 3600)
         private val normalSteps = longArrayOf(0, 10, 30, 60, 180, 300, 600, 1800)
     }
 }

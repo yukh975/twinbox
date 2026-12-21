@@ -1,7 +1,7 @@
 package net.yukh.twinbox
 
 import net.yukh.twinbox.iptv.*
-import net.yukh.twinbox.ui.player.keepPlayerInfoVisible
+import net.yukh.twinbox.ui.player.PlayerOverlay
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -14,11 +14,24 @@ class PlaybackVisibilityTest {
         assertNull(channels.lastPlayable("Channel 2", "2"))
     }
 
-    @Test fun savedDiagnosticsDoNotPinNewSmbFiles() {
-        assertFalse(keepPlayerInfoVisible(enabled = true, smb = true, pinned = false))
-        assertTrue(keepPlayerInfoVisible(enabled = true, smb = true, pinned = true))
-        assertFalse(keepPlayerInfoVisible(enabled = false, smb = true, pinned = true))
-        assertTrue(keepPlayerInfoVisible(enabled = true, smb = false, pinned = false))
-        assertFalse(keepPlayerInfoVisible(enabled = false, smb = false, pinned = false))
+    @Test fun startupUsesConfiguredTimeoutEvenWithIncidentalFocus() {
+        for (seconds in net.yukh.twinbox.data.OSD_SECONDS) {
+            assertEquals(seconds * 1_000L, PlayerOverlay.STARTUP.timeoutMillis(seconds, false, true))
+            assertEquals(seconds * 1_000L, PlayerOverlay.STARTUP.timeoutMillis(seconds, true, true))
+        }
+    }
+
+    @Test fun manualControlsStayOnlyWhileNavigatingButtons() {
+        val menu = PlayerOverlay.MANUAL
+        assertEquals(6_000L, menu.timeoutMillis(6, false, true))
+        assertNull(menu.timeoutMillis(6, true, true))
+        assertEquals(12_000L, menu.timeoutMillis(12, false, true))
+        assertEquals(3_000L, PlayerOverlay.SEEK.timeoutMillis(3, false, true))
+    }
+
+    @Test fun dialogsSuspendTimeoutAndExplicitPhonePinSurvives() {
+        for (mode in PlayerOverlay.entries) assertNull(mode.timeoutMillis(6, false, false))
+        assertNull(PlayerOverlay.PINNED_INFO.timeoutMillis(6, false, true))
+        assertNull(PlayerOverlay.HIDDEN.timeoutMillis(6, false, true))
     }
 }

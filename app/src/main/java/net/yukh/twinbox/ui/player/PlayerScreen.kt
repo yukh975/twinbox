@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -86,6 +87,7 @@ import net.yukh.twinbox.iptv.hhmm
 import net.yukh.twinbox.net.NetworkMedia
 import net.yukh.twinbox.net.SmbProxy
 import net.yukh.twinbox.smb.SmbClient
+import net.yukh.twinbox.smb.SmbItem
 import net.yukh.twinbox.smb.orderedBy
 import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.isTvDevice
@@ -130,7 +132,8 @@ fun PlayerScreen(
         channel?.let { channels.previousPlayable(it, state.recentChannels) }
     }
 
-    var osd by remember { mutableStateOf(true) }
+    var overlay by remember(channelId, shareId, smbPath, networkMedia) { mutableStateOf(PlayerOverlay.STARTUP) }
+    val osd = overlay != PlayerOverlay.HIDDEN
     var listOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
@@ -223,7 +226,14 @@ fun PlayerScreen(
     }
     val capture = remember(exo) { ResumePreview(repo.previews) }
     var fileSession by remember(exo) { mutableLongStateOf(0L) }
+    val credits = remember(exo, shareId, smbPath) {
+        if (shareId != null && smbPath != null && smbPath.substringAfterLast('.', "").lowercase() in SmbItem.VIDEO_EXT) {
+            CreditsSkip { repo.markWatched(shareId, smbPath) }
+        } else null
+    }
     fun savePosition() {
+        // Pause, Back and disposal must not restore a resume point after skipping credits.
+        if (credits?.completed == true) return
         if (isTv || startChoice || share == null || smbPath == null || fileSession == 0L) return
         if (exo.playbackState == Player.STATE_ENDED) repo.markWatched(shareId, smbPath)
         else {
@@ -438,7 +448,6 @@ fun PlayerScreen(
 
     var rootFocused by remember { mutableStateOf(false) }
     var barFocused by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
     var timerOpen by remember { mutableStateOf(false) }
     var scaleOpen by remember { mutableStateOf(false) }
     val playerOptionsOpen = timerOpen || scaleOpen
@@ -462,15 +471,20 @@ fun PlayerScreen(
     val viewModeFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
 
-    fun closeMenu() {
-        if (!menu) return
-        menu = false
-        runCatching { focusRoot.requestFocus() }
+    fun dismissControls() {
+        if (barFocused) runCatching { focusRoot.requestFocus() }
+        barFocused = false
+        overlay = PlayerOverlay.HIDDEN
     }
 
-    fun openMenu() {
-        osd = true
-        menu = true
+    fun showControls() {
+        if (overlay != PlayerOverlay.PINNED_INFO) overlay = PlayerOverlay.MANUAL
+        keyTick++
+    }
+
+    fun toggleControls() {
+        if (overlay == PlayerOverlay.MANUAL || overlay == PlayerOverlay.PINNED_INFO) dismissControls()
+        else showControls()
     }
 
     fun closeViewModes() {
@@ -478,23 +492,28 @@ fun PlayerScreen(
         timerOpen = false
         scaleOpen = false
         barFocused = false
-        menu = !phone && !isTv
-        osd = !phone
+        overlay = if (phone) PlayerOverlay.HIDDEN else PlayerOverlay.MANUAL
     }
 
-    LaunchedEffect(menu) { if (menu && returnControl == null && !playerOptionsOpen) playFocus.requestWhenReady() }
-
-    // A saved diagnostics preference should not pin the controls on every new SMB file.
-    var infoPinned by remember(shareId, smbPath) { mutableStateOf(false) }
-    val keepInfoVisible = keepPlayerInfoVisible(state.showStreamInfo, shareId != null, infoPinned)
-    LaunchedEffect(osd, menu, listOpen, startChoice, barFocused, keyTick, playerOptionsOpen, keepInfoVisible, state.osdSeconds) {
-        if (keepInfoVisible) return@LaunchedEffect
-        if (osd && !listOpen && !startChoice && !barFocused && !playerOptionsOpen) {
-            delay(state.osdSeconds * 1000L)
-            closeMenu()
-            osd = false
+    val controlsVisible = osd && !listOpen && !startChoice && !playerOptionsOpen && error.isBlank()
+    val timeout = overlay.timeoutMillis(state.osdSeconds, barFocused, controlsVisible)
+    LaunchedEffect(channelId, shareId, smbPath, networkMedia, overlay, timeout, keyTick) {
+        if (timeout != null) {
+            delay(timeout)
+            dismissControls()
         }
     }
+
+    // Observe the whole row, including moves between buttons and focus restored after a dialog.
+    val controlFocus = Modifier
+        .onFocusChanged { barFocused = it.hasFocus }
+        .focusGroup()
+        .onPreviewKeyEvent { e ->
+            if (e.key != Key.DirectionUp || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            runCatching { focusRoot.requestFocus() }
+            showControls()
+            true
+        }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -565,9 +584,10 @@ fun PlayerScreen(
     var pendingSkip by remember(exo, smbPath) { mutableStateOf<SkipSteps?>(null) }
 
     var switchingFile by remember(smbPath) { mutableStateOf(false) }
-    fun switchFile(path: String) {
+    fun switchFile(path: String, forward: Boolean) {
         if (switchingFile || startChoice) return
         switchingFile = true
+        if (forward && fileSession != 0L) credits?.onNext(exo.currentPosition, exo.duration)
         pendingSkip = null
         exo.pause()
         savePosition()
@@ -576,11 +596,15 @@ fun PlayerScreen(
 
     fun step(direction: Int, large: Boolean = false) {
         if (isTv || startChoice || error.isNotBlank() || (networkMedia != null && !exo.isCurrentMediaItemSeekable)) return
-        val previous = pendingSkip
-        val series = previous?.takeIf { it.large == large }
-            ?: SkipSteps(previous?.target(exo.duration) ?: exo.currentPosition, large = large)
-        pendingSkip = series.press(direction).takeUnless { it.count == 0 }
-        osd = true
+        val series = pendingSkip ?: SkipSteps(exo.currentPosition, large = large)
+        pendingSkip = series.press(direction, large, exo.duration).takeUnless { it.count == 0 }
+        if (!barFocused && overlay != PlayerOverlay.PINNED_INFO) overlay = PlayerOverlay.SEEK
+        keyTick++
+    }
+
+    fun seekFile(fromMs: Long, targetMs: Long) {
+        if (fileSession != 0L) credits?.onSeek(fromMs, targetMs, exo.duration)
+        exo.seekTo(targetMs)
     }
 
     LaunchedEffect(exo, pendingSkip, error) {
@@ -589,7 +613,7 @@ fun PlayerScreen(
             delay(SkipSteps.DELAY_MS)
             if (pendingSkip != series) return@LaunchedEffect
             val target = series.target(exo.duration)
-            exo.seekTo(target)
+            seekFile(series.startPosition, target)
             positionMs = target
         }
         pendingSkip = null
@@ -626,13 +650,13 @@ fun PlayerScreen(
             if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0)
             resumePlayback()
         }
-        osd = true
+        showControls()
     }
 
     LaunchedEffect(listOpen, startChoice, error.isBlank(), playerOptionsOpen) {
         when {
             listOpen || startChoice || playerOptionsOpen -> Unit
-            error.isNotBlank() -> { menu = false; retryFocus.requestWhenReady() }
+            error.isNotBlank() -> retryFocus.requestWhenReady()
             else -> {
                 val control = returnControl
                 if (control == null || !control.requestWhenReady()) focusRoot.requestWhenReady()
@@ -646,8 +670,7 @@ fun PlayerScreen(
             playerOptionsOpen -> closeViewModes()
             pendingSkip != null -> pendingSkip = null
             listOpen -> listOpen = false
-            barFocused -> runCatching { focusRoot.requestFocus() }
-            osd && !startChoice && error.isBlank() -> osd = false
+            osd && !startChoice && error.isBlank() -> dismissControls()
             else -> exitPlayback()
         }
     }
@@ -658,17 +681,15 @@ fun PlayerScreen(
             .background(Color.Black)
             .focusRequester(focusRoot)
             .onFocusChanged { rootFocused = it.isFocused }
-            .focusable()
             .onPreviewKeyEvent { e ->
                 // Compose тратит BACK на увод фокуса с кнопки меню, и BackHandler его не видит.
-                if (e.key == Key.Back && (menu || backEaten || playerOptionsOpen)) {
+                if (e.key == Key.Back && (barFocused || backEaten || playerOptionsOpen)) {
                     if (e.type == KeyEventType.KeyDown) {
                         backEaten = true
                         if (playerOptionsOpen) {
                             closeViewModes()
                         } else {
-                            closeMenu()
-                            osd = false
+                            dismissControls()
                         }
                     } else if (e.type == KeyEventType.KeyUp) {
                         backEaten = false
@@ -680,8 +701,8 @@ fun PlayerScreen(
                     keyTick++
                     val media = !startChoice && when (e.key) {
                         Key.MediaPlayPause -> { if (e.nativeKeyEvent.repeatCount == 0) togglePlay(); true }
-                        Key.MediaPlay -> { resumePlayback(); osd = true; true }
-                        Key.MediaPause -> { pausePlayback(); osd = true; true }
+                        Key.MediaPlay -> { resumePlayback(); showControls(); true }
+                        Key.MediaPause -> { pausePlayback(); showControls(); true }
                         Key.MediaStop -> { exitPlayback(); true }
                         Key.MediaFastForward -> { step(1); true }
                         Key.MediaRewind -> { step(-1); true }
@@ -702,9 +723,8 @@ fun PlayerScreen(
                         listOpen = true
                     } else if (e.type == KeyEventType.KeyUp) {
                         when {
-                            !isTv -> openMenu()
-                            !playing -> togglePlay()
-                            else -> osd = !osd
+                            isTv && !playing -> togglePlay()
+                            else -> toggleControls()
                         }
                     }
                     return@onPreviewKeyEvent true
@@ -720,18 +740,21 @@ fun PlayerScreen(
                     Key.DirectionLeft -> { if (isTv) switchChannel(-1) else step(-1); true }
                     Key.DirectionRight -> { if (isTv) switchChannel(+1) else step(1); true }
                     Key.DirectionUp -> {
-                        if (isTv) osd = true else step(1, large = true)
+                        if (isTv) showControls() else step(1, large = true)
                         true
                     }
                     Key.Menu -> {
-                        if (isTv) listOpen = true else openMenu()
+                        if (isTv) listOpen = true else toggleControls()
                         true
                     }
                     Key.DirectionDown -> {
                         when {
-                            !isTv -> step(-1, large = true)
-                            osd -> runCatching { playFocus.requestFocus() }
-                            else -> osd = true
+                            !isTv && overlay != PlayerOverlay.MANUAL -> step(-1, large = true)
+                            controlsVisible -> {
+                                showControls()
+                                runCatching { playFocus.requestFocus() }
+                            }
+                            else -> showControls()
                         }
                         true
                     }
@@ -740,7 +763,8 @@ fun PlayerScreen(
                     Key.Spacebar -> { togglePlay(); true }
                     else -> false
                 }
-            },
+            }
+            .focusable(),
     ) {
         VideoSurface(exo, playing, videoSize, state.videoViewMode, state.subtitlePercent, state.subtitleColor, capture, iptv = isTv)
         // Жесты по видео (под OSD): тап — показать/скрыть, двойной — выход.
@@ -756,16 +780,12 @@ fun PlayerScreen(
                         },
                         onLongPress = {
                             if (phone && isTv) {
-                                osd = true
+                                showControls()
                                 listOpen = true
                             }
                         },
                         onTap = {
-                            when {
-                                phone -> osd = !osd
-                                !isTv -> openMenu()
-                                else -> osd = !osd
-                            }
+                            if (phone && overlay != PlayerOverlay.HIDDEN) dismissControls() else toggleControls()
                         },
                     )
                 }
@@ -798,15 +818,15 @@ fun PlayerScreen(
             }
         }
 
-        if (!phone && isTv && osd && !listOpen && !playerOptionsOpen && error.isBlank()) {
+        if (!phone && isTv && controlsVisible) {
             LiveControls(
-                playing, playFocus, viewModeFocus, timerFocus, focusRoot,
+                playing, playFocus, viewModeFocus, timerFocus,
                 tracks, currentAudio, currentSubs, previousChannel,
                 favorite = channel?.name in state.favoriteChannels,
                 toggleFavorite = channel?.let { current -> { repo.toggleFavoriteChannel(current.name) } },
                 togglePlay = ::togglePlay, pickTrack = ::pickTrack, onSwitchChannel = onSwitchChannel,
                 openScale = { scaleOpen = true }, openTimer = { timerOpen = true },
-                onFocus = { barFocused = it },
+                controlFocus = controlFocus,
             )
         }
 
@@ -819,19 +839,19 @@ fun PlayerScreen(
                     startChoice = false
                     exo.seekTo(resumeAt)
                     exo.play()
-                    osd = true
+                    overlay = PlayerOverlay.STARTUP
                 },
                 onRestart = {
                     startChoice = false
                     repo.clearResume(shareId, smbPath)
                     exo.seekTo(0)
                     exo.play()
-                    osd = true
+                    overlay = PlayerOverlay.STARTUP
                 },
             )
         }
 
-        if (osd && !listOpen && !startChoice && !playerOptionsOpen && error.isBlank()) {
+        if (controlsVisible) {
             val displayedQuality = if (state.showStreamInfo && !stoppedForStandby && (phone || !isTv || playing)) {
                 var details by remember(exo) { mutableStateOf(streamDetails(exo)) }
                 LaunchedEffect(exo) {
@@ -845,8 +865,8 @@ fun PlayerScreen(
             val shownPosition = pendingSkip?.target(durationMs) ?: positionMs
             val program = channel?.let { epg.now(net.yukh.twinbox.iptv.M3u.epgKeys(it)) }
             val epgLine = program?.let { "${it.start.hhmm()}–${it.stop.hhmm()}  ${it.title}" }.orEmpty()
-            val previousFile = neighbors.first?.let { path -> { switchFile(path) } }
-            val nextFile = neighbors.second?.let { path -> { switchFile(path) } }
+            val previousFile = neighbors.first?.let { path -> { switchFile(path, forward = false) } }
+            val nextFile = neighbors.second?.let { path -> { switchFile(path, forward = true) } }
             if (phone) {
                 PhonePlayerChrome(
                     title = when {
@@ -869,7 +889,7 @@ fun PlayerScreen(
                     onBack = {
                         exitPlayback()
                     },
-                    onDismiss = { osd = false },
+                    onDismiss = { dismissControls() },
                     onPlayPause = ::togglePlay,
                     onPreviousFile = previousFile,
                     onNextFile = nextFile,
@@ -880,8 +900,8 @@ fun PlayerScreen(
                     },
                     onSeek = { ms ->
                         pendingSkip = null
-                        exo.seekTo(ms)
-                        osd = true
+                        seekFile(exo.currentPosition, ms)
+                        showControls()
                     },
                     onLastChannel = previousChannel?.let { previous -> { onSwitchChannel(previous) } },
                     onPrevChannel = { switchChannel(-1) },
@@ -889,8 +909,9 @@ fun PlayerScreen(
                     onChannelList = { listOpen = true },
                     infoEnabled = state.showStreamInfo,
                     onStreamInfo = {
-                        infoPinned = !state.showStreamInfo
-                        repo.setStreamInfo(infoPinned)
+                        val enabled = !state.showStreamInfo
+                        repo.setStreamInfo(enabled)
+                        overlay = if (enabled) PlayerOverlay.PINNED_INFO else PlayerOverlay.MANUAL
                         keyTick++
                     },
                     favorite = channel?.name in state.favoriteChannels,
@@ -912,7 +933,7 @@ fun PlayerScreen(
                 )
                 if (!isTv) {
                     FileControls(
-                        menu = menu,
+                        menu = overlay != PlayerOverlay.SEEK,
                         playing = playing,
                         positionMs = shownPosition,
                         durationMs = durationMs,
@@ -931,13 +952,7 @@ fun PlayerScreen(
                         onPickTrack = ::pickTrack,
                         onViewMode = { scaleOpen = true },
                         onTimer = { timerOpen = true },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .onPreviewKeyEvent { e ->
-                                if (!menu || e.key != Key.DirectionUp || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                closeMenu()
-                                true
-                            },
+                        modifier = Modifier.align(Alignment.BottomCenter).then(controlFocus),
                     )
                 }
             }
@@ -1138,7 +1153,6 @@ private fun BoxScope.LiveControls(
     playFocus: FocusRequester,
     viewModeFocus: FocusRequester,
     timerFocus: FocusRequester,
-    focusRoot: FocusRequester,
     tracks: List<TrackChoice>,
     currentAudio: Int,
     currentSubs: Int,
@@ -1150,19 +1164,14 @@ private fun BoxScope.LiveControls(
     onSwitchChannel: (TvChannel) -> Unit,
     openScale: () -> Unit,
     openTimer: () -> Unit,
-    onFocus: (Boolean) -> Unit,
+    controlFocus: Modifier,
 ) {
     Row(
         Modifier
             .align(Alignment.BottomEnd)
             .tvSafeAreaPadding()
             .horizontalScroll(rememberScrollState())
-            .onFocusChanged { onFocus(it.hasFocus) }
-            .onPreviewKeyEvent { e ->
-                if (e.key != Key.DirectionUp || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                runCatching { focusRoot.requestFocus() }
-                true
-            },
+            .then(controlFocus),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1192,6 +1201,3 @@ private fun BoxScope.LiveControls(
         }
     }
 }
-
-internal fun keepPlayerInfoVisible(enabled: Boolean, smb: Boolean, pinned: Boolean): Boolean =
-    enabled && (!smb || pinned)

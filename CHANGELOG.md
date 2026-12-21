@@ -4,6 +4,11 @@
 
 [README](README.md)
 
+## 26.12.21.125 — Playback controls, seeking and skipping credits
+
+- Playback controls now use the timeout from Settings when you start playback, switch channels or open the controls manually. On TV, move focus to the bottom buttons to keep them visible. When playing files, Up and Down now seek by 5, 10, 15, 30 or 60 minutes with repeated presses. Left and Right still start at 10 seconds.
+- When you fast-forward or skip to the next episode with 10 seconds or less left in an SMB video, Twinbox marks the current video as watched and removes it from Continue watching.
+
 ## 26.12.20.123 — IPTV category settings and SMB controls
 
 - You can hide or show adult categories from your playlist again in Settings → IPTV. The channel list updates without downloading the playlist again.
