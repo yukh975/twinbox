@@ -1,0 +1,17 @@
+<resources>
+    <string name="gp_title">Google Photos</string>
+    <string name="gp_hint">Choose photos and videos with your phone via QR code.</string>
+    <string name="gp_scan">Scan with your phone</string>
+    <string name="gp_match">Check that the codes match, sign in with Google and confirm your selection. The QR code is valid for 5 minutes.</string>
+    <string name="gp_waiting">Select photos and videos on your phone and tap Done.</string>
+    <string name="gp_temporary">Temporary selection · Back disconnects this TV</string>
+    <string name="gp_disconnect">Disconnect</string>
+    <string name="gp_expired">This session has ended. Scan a new QR code to reconnect.</string>
+    <string name="gp_failed">Could not connect. Check your network and try again.</string>
+    <string name="gp_denied">Google denied access. Check that you are using your test account.</string>
+    <string name="gp_limit">Too many requests. Wait a minute and try again.</string>
+    <string name="gp_empty">No photos or videos selected.</string>
+    <string name="gp_video">Video</string>
+    <string name="gp_photo">Photo</string>
+    <string name="gp_processing">Video not ready in Google Photos</string>
+</resources>

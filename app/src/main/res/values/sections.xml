@@ -1,0 +1,34 @@
+<resources>
+    <string name="television">Television</string>
+    <string name="general">General</string>
+    <string name="general_hint">Language, home screen and startup</string>
+    <string name="television_hint">Playlists, guide and live buffer</string>
+    <string name="network_hint">Servers, folders and sorting</string>
+    <string name="player_hint">Audio, subtitles and picture</string>
+    <string name="photos_hint">Playback, music and albums</string>
+    <string name="data_hint">Storage, cache and backups</string>
+    <string name="short_tv">TV</string>
+    <string name="short_files">Files</string>
+    <string name="short_photos">Photos</string>
+    <string name="short_player">Player</string>
+    <string name="short_guide">Guide</string>
+    <string name="short_device">Device</string>
+    <string name="short_link">Link</string>
+    <string name="short_about">About</string>
+    <string name="short_privacy">Version and privacy</string>
+    <string name="short_libraries">Network libraries</string>
+    <string name="short_home">Language and startup</string>
+    <string name="short_tv_hint">Playlists and guide</string>
+    <string name="short_network_hint">Servers and folders</string>
+    <string name="short_player_hint">Audio and video</string>
+    <string name="short_photos_hint">Shows and albums</string>
+    <string name="short_data_hint">Storage and backups</string>
+    <string name="short_counts">Servers %1$d · Favorites %2$d</string>
+    <string name="watched_threshold">Mark as watched before the end</string>
+    <string name="watched_disabled">Disabled</string>
+    <string name="watched_help">When skipping forward or switching to the next file</string>
+    <string name="watched_sec">%1$d seconds</string>
+    <string name="watched_min">1 minute</string>
+    <string name="watched_mins">%1$d minutes</string>
+    <string name="watched_five">5 minutes</string>
+</resources>

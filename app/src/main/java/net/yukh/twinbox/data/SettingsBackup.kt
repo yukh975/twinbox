@@ -20,7 +20,10 @@ object SettingsBackup {
     private val format = Json { encodeDefaults = true }
     private const val HEADER = 8 + 16 + 12
 
-    private fun portable(state: AppState): AppState {
+    private fun portable(input: AppState): AppState {
+        // Grants and local media names belong only to the device that picked them.
+        val state = input.dropSources(input.shares.filter { it.local }.map { it.id }.toSet())
+        require(state.shares.all { it.treeUri.isEmpty() && it.picks.isEmpty() })
         require(state.playlists.all { it.id.matches(Regex("[A-Za-z0-9_-]{1,128}")) &&
             (it.url.startsWith("https://", true) || it.url.startsWith("http://", true)) })
         require(state.playlists.distinctBy { it.id }.size == state.playlists.size)
@@ -29,6 +32,7 @@ object SettingsBackup {
         require(state.playlistHours in PLAYLIST_PERIODS && state.guideHours in GUIDE_PERIODS)
         require(state.osdSeconds in OSD_SECONDS && state.subtitlePercent in SUBTITLE_SIZES)
         require(state.startSection == null || state.startSection in START_SECTIONS)
+        state.validatePhotos()
         require(state.resume.values.all { it >= 0 })
         return state.copy(
             playlists = state.playlists.map { it.copy(loadedAt = 0, channelCount = 0, error = "") },

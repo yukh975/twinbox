@@ -1,5 +1,8 @@
 package net.yukh.twinbox
 
+import net.yukh.twinbox.ui.common.TvAmbient
+import net.yukh.twinbox.ui.common.TvAmbientHost
+import net.yukh.twinbox.ui.common.AmbientDialogKeys
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -73,16 +76,23 @@ import net.yukh.twinbox.ui.iptv.AddPlaylistScreen
 import net.yukh.twinbox.ui.iptv.ChannelListScreen
 import net.yukh.twinbox.ui.iptv.GuideScreen
 import net.yukh.twinbox.ui.player.PlayerScreen
+import net.yukh.twinbox.ui.player.VideoQueue
 import net.yukh.twinbox.ui.settings.AboutScreen
 import net.yukh.twinbox.ui.settings.BufferScreen
 import net.yukh.twinbox.ui.settings.EpgScreen
 import net.yukh.twinbox.ui.settings.LanguageScreen
 import net.yukh.twinbox.ui.settings.SettingsScreen
+import net.yukh.twinbox.ui.settings.SettingsPage
+import net.yukh.twinbox.ui.settings.SettingsDetail
+import net.yukh.twinbox.ui.settings.watchedLabel
+import net.yukh.twinbox.data.WATCHED_BEFORE_END
+import net.yukh.twinbox.data.watchedThreshold
 import net.yukh.twinbox.ui.settings.VideoViewModeScreen
 import net.yukh.twinbox.ui.smb.AddServerScreen
 import net.yukh.twinbox.ui.smb.ServerListScreen
 import net.yukh.twinbox.ui.smb.ServerSharesScreen
 import net.yukh.twinbox.ui.smb.SmbBrowserScreen
+import net.yukh.twinbox.ui.photos.*
 import net.yukh.twinbox.ui.common.isTvContext
 import net.yukh.twinbox.ui.common.tvSafeAreaPadding
 import net.yukh.twinbox.ui.theme.Bg
@@ -122,6 +132,16 @@ class MainActivity : ComponentActivity() {
         outState.putString("incomingLink", incomingLink.value)
     }
 
+    private var ambient: TvAmbient? = null
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        ambient?.consume(event) == true || super.dispatchKeyEvent(event)
+
+    override fun onDestroy() {
+        ambient?.let { unregisterReceiver(it) }
+        super.onDestroy()
+    }
+
     internal var allowAutoPlay = false
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -140,6 +160,7 @@ class MainActivity : ComponentActivity() {
         // ответ установщика, если приложение перезапущено им после обновления
         if (BuildConfig.SELF_UPDATE) ApkInstaller.handleStatus(this, intent)
         requestedOrientation = if (isTvContext(this)) {
+            ambient = TvAmbient().also { it.register(this) }
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -179,7 +200,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             TwinboxTheme {
-                Box {
+                TvAmbientHost(ambient) {
                     AppNavHost(
                         repo, proxy, updater,
                         updateAvailable = hasUpdate,
@@ -205,11 +226,17 @@ object Routes {
     const val HOME = "home"
     const val TV = "tv"
     const val GUIDE = "guide"
+    const val DEVICE = "device"
+    const val GOOGLE_PHOTOS = "google-photos"
     const val SMB = "smb"
     const val DLNA = "dlna"
     const val OPEN_LINK = "open-link"
+    const val PHOTO_VIEWER = "photos"
+    const val PHOTO_SETTINGS = "settings/photos"
+    const val PLAY_ALL = "play-all"
     const val NETWORK_PLAYER = "network-player"
     const val SETTINGS = "settings"
+    const val WATCHED_THRESHOLD = "settings/watched-threshold"
     const val ABOUT = "about"
     const val LANGUAGE = "settings/language"
     const val BACKUP = "settings/backup"
@@ -229,7 +256,7 @@ object Routes {
     fun serverShares(serverId: String) = "server/" + pack(serverId)
     fun browse(shareId: String, favoriteRoot: String? = null) =
         "browse/" + if (favoriteRoot == null) pack(shareId) else pack(shareId, "favorite", favoriteRoot)
-    fun channel(channelId: String) = "player/" + pack("ch", channelId)
+    fun channel(channelId: String, automatic: Boolean = false) = "player/" + pack("ch", channelId, if (automatic) "auto" else "")
     fun file(shareId: String, path: String) = "player/" + pack("file", shareId, path)
 
     // Navigation сама раскодирует аргумент пути и портит '+', '%' и пробелы в именах файлов.
@@ -257,6 +284,12 @@ fun AppNavHost(
 ) {
     val nav = rememberNavController()
     val dlnaBrowser = remember { DlnaBrowserState() }
+    var playAll by remember { mutableStateOf<VideoQueue?>(null) }
+    var photos by remember { mutableStateOf<PhotoRequest?>(null) }
+    fun viewPhotos(request: PhotoRequest) {
+        photos = request
+        nav.navigate(Routes.PHOTO_VIEWER) { launchSingleTop = true }
+    }
     var networkMedia by remember { mutableStateOf<NetworkMedia?>(null) }
     fun playNetworkMedia(media: NetworkMedia) {
         networkMedia = media
@@ -267,7 +300,7 @@ fun AppNavHost(
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     if (activity != null && !isTvContext(activity) &&
-        (route == Routes.PLAYER || route == Routes.NETWORK_PLAYER)) {
+        (route == Routes.PLAYER || route == Routes.NETWORK_PLAYER || route == Routes.PLAY_ALL)) {
         // One effect spans channel/file changes so the bars never flash between players.
         DisposableEffect(activity) {
             val previous = activity.requestedOrientation
@@ -307,6 +340,7 @@ fun AppNavHost(
                     onDismissRequest = { exiting = false },
                     title = { androidx.compose.material3.Text(appText(R.string.exit_prompt)) },
                     confirmButton = {
+                        AmbientDialogKeys()
                         AutoFocus(focus)
                         PillButton(appText(R.string.exit_action), { activity?.finish() }, focusRequester = focus)
                     },
@@ -321,6 +355,12 @@ fun AppNavHost(
                     activity.allowAutoPlay = false
                     return@LaunchedEffect
                 }
+                val frame = initial.photos.frame
+                if (initial.photos.autoFrame && frame != null && initial.shares.any { it.id == frame.shareId }) {
+                    activity.allowAutoPlay = false
+                    viewPhotos(PhotoRequest(frame, show = true, recursive = initial.photos.recursive, automatic = true))
+                    return@LaunchedEffect
+                }
                 val channel = if (initial.autoPlayLast && name != null && HomeSection.IPTV !in initial.hiddenSections) {
                     withTimeoutOrNull(12_000) { repo.channels.first { it.isNotEmpty() } }
                         ?.lastPlayable(name, initial.lastChannelKey)
@@ -333,6 +373,7 @@ fun AppNavHost(
                     val route = when (initial.visibleStart()) {
                         HomeSection.IPTV -> Routes.TV
                         HomeSection.GUIDE -> Routes.GUIDE
+                        HomeSection.DEVICE -> Routes.DEVICE
                         HomeSection.SMB -> Routes.SMB
                         HomeSection.DLNA -> Routes.DLNA
                         HomeSection.LINK -> Routes.OPEN_LINK
@@ -342,12 +383,13 @@ fun AppNavHost(
                     return@LaunchedEffect
                 }
                 repo.setChannelGroup(channel.group)
-                nav.navigate(Routes.channel(channel.id))
+                nav.navigate(Routes.channel(channel.id, automatic = true))
             }
             HomeScreen(
                 repo,
                 onTv = { nav.navigate(Routes.TV) },
                 onGuide = { nav.navigate(Routes.GUIDE) },
+                onDevice = { nav.navigate(Routes.DEVICE) },
                 onSmb = { nav.navigate(Routes.SMB) },
                 onDlna = { nav.navigate(Routes.DLNA) },
                 onOpenLink = { nav.navigate(Routes.OPEN_LINK) },
@@ -381,6 +423,16 @@ fun AppNavHost(
             GuideScreen(repo) { channel ->
                 repo.rememberPosition(channel.id, null, "")
                 nav.navigate(Routes.channel(channel.id))
+            }
+        }
+        menuDestination(Routes.DEVICE) {
+            net.yukh.twinbox.ui.device.DeviceScreen(repo, onGoogle = { nav.navigate(Routes.GOOGLE_PHOTOS) }) {
+                nav.navigate(Routes.browse(it))
+            }
+        }
+        composable(Routes.GOOGLE_PHOTOS) { entry ->
+            net.yukh.twinbox.ui.device.GooglePhotosScreen(repo, proxy) {
+                if (nav.currentBackStackEntry == entry) nav.popBackStack()
             }
         }
         menuDestination(Routes.SMB) {
@@ -440,12 +492,31 @@ fun AppNavHost(
             }
             SmbBrowserScreen(
                 repo, shareId, startPath, favoriteRoot,
+                onPhotos = ::viewPhotos,
                 onPlay = { path -> nav.navigate(Routes.file(shareId, path)) },
+                onPlayAll = { playAll = it; nav.navigate(Routes.PLAY_ALL) },
                 onBack = { nav.popBackStack() },
             )
         }
-        menuDestination(Routes.SETTINGS) {
-            SettingsScreen(repo, nav, refreshAll)
+        composable(Routes.PHOTO_VIEWER) { photoEntry ->
+            val request = photos
+            if (request == null) LeaveIfCurrent(nav, photoEntry)
+            else PhotoViewer(repo, proxy, request) {
+                if (nav.currentBackStackEntry == photoEntry) nav.popBackStack()
+            }
+        }
+        menuDestination(Routes.SETTINGS) { SettingsScreen(nav) }
+        for (page in SettingsPage.entries) {
+            menuDestination(page.route) {
+                SettingsDetail(page, repo, nav, ::viewPhotos, refreshAll)
+            }
+        }
+        menuDestination(Routes.WATCHED_THRESHOLD) {
+            ChoiceScreen(appText(R.string.watched_threshold), WATCHED_BEFORE_END,
+                repo.state.value.watchedThreshold(), ::watchedLabel) {
+                repo.setWatchedThreshold(it)
+                nav.popBackStack()
+            }
         }
         menuDestination(Routes.IPTV_OPTIONS) { net.yukh.twinbox.ui.settings.IptvOptions(repo) }
         menuDestination(Routes.APPEARANCE) { net.yukh.twinbox.ui.settings.AppearanceScreen(repo) }
@@ -548,6 +619,23 @@ fun AppNavHost(
         menuDestination(Routes.DLNA) {
             DlnaBrowserScreen(dlnaBrowser, onPlay = ::playNetworkMedia)
         }
+        composable(Routes.PLAY_ALL) { entry ->
+            val queue = playAll
+            if (queue == null) LeaveIfCurrent(nav, entry)
+            else androidx.compose.runtime.key(queue.generation) {
+                PlayerScreen(
+                    repo = repo, proxy = proxy, channelId = null,
+                    shareId = queue.shareId, smbPath = queue.current, queue = queue,
+                    onExit = {
+                        if (nav.currentBackStackEntry?.id == entry.id) {
+                            nav.popBackStack()
+                            playAll = null
+                        }
+                    },
+                    onSwitchChannel = {}, onNext = {},
+                )
+            }
+        }
         composable(Routes.NETWORK_PLAYER) { entry ->
             val media = networkMedia
             if (media == null) {
@@ -577,6 +665,7 @@ fun AppNavHost(
                 repo = repo,
                 proxy = proxy,
                 channelId = id.takeIf { kind == "ch" && it.isNotBlank() },
+                automatic = kind == "ch" && path == "auto",
                 shareId = id.takeIf { kind == "file" && it.isNotBlank() },
                 smbPath = path.takeIf { kind == "file" && it.isNotBlank() },
                 onExit = {

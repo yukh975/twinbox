@@ -71,6 +71,7 @@ fun TvTextField(
     onDone: () -> Unit = {},
 ) {
     val tv = isTvDevice()
+    val ambient = LocalAmbient.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val src = remember { MutableInteractionSource() }
@@ -91,6 +92,7 @@ fun TvTextField(
         LaunchedEffect(editing) { if (editing) keyboard?.show() }
     }
 
+    val selection = field.selection
     val shape = RoundedCornerShape(10.dp)
     Column(modifier.padding(bottom = 12.dp)) {
         Text(label, color = if (focused) Accent else TextDim, fontSize = 15.sp, modifier = Modifier.padding(bottom = 4.dp))
@@ -122,7 +124,14 @@ fun TvTextField(
                     if (downFocus != null) down = downFocus
                     if (actionFocus != null) next = actionFocus
                 }
-                .onFocusChanged { if (!it.isFocused) editing = false }
+                .wakeFocus(if (editing) ({
+                    editing = true
+                    field = field.copy(selection = TextRange(selection.start.coerceAtMost(field.text.length), selection.end.coerceAtMost(field.text.length)))
+                    keyboard?.show()
+                }) else null)
+                .onFocusChanged {
+                    if (!it.isFocused && ambient?.sleeping != true && ambient?.restoring != true) editing = false
+                }
                 // Стрелки встроенного поля двигают фокус только с «настоящего» D-pad;
                 // пульты, которые система видит клавиатурой, застревали бы в поле.
                 .onPreviewKeyEvent { e ->

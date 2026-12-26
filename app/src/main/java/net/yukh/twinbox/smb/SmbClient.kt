@@ -1,5 +1,7 @@
 package net.yukh.twinbox.smb
 
+import net.yukh.twinbox.net.legacyAudioExtensions
+import net.yukh.twinbox.net.legacyVideoExtensions
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
 import android.media.MediaDataSource
@@ -11,6 +13,9 @@ import jcifs.config.PropertyConfiguration
 import jcifs.context.BaseContext
 import jcifs.smb.NtlmPasswordAuthenticator
 import jcifs.smb.SmbFile
+import jcifs.smb.SmbException
+import jcifs.smb.NtStatus
+import java.io.FileNotFoundException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -19,6 +24,16 @@ import net.yukh.twinbox.data.SmbOrder
 import java.io.InputStream
 import java.io.IOException
 import java.util.Properties
+
+// Never treat a disconnected server, missing share or denied access as a deleted folder.
+internal fun Throwable.isMissingDirectory(): Boolean =
+    generateSequence(this) { it.cause }.take(8).any { error ->
+        error is FileNotFoundException || error is SmbException && when (error.ntStatus) {
+            NtStatus.NT_STATUS_NO_SUCH_FILE, NtStatus.NT_STATUS_OBJECT_NAME_NOT_FOUND,
+            NtStatus.NT_STATUS_OBJECT_PATH_NOT_FOUND, NtStatus.NT_STATUS_NOT_A_DIRECTORY -> true
+            else -> false
+        }
+    }
 
 // SmbClient already returns natural name order. Stable sorting preserves it for ties.
 internal fun List<SmbItem>.orderedBy(order: SmbOrder): List<SmbItem> =
@@ -38,11 +53,13 @@ data class SmbItem(
     private val ext: String get() = name.substringAfterLast('.', "").lowercase()
     val isVideo: Boolean get() = !isDir && ext in VIDEO_EXT
     val isAudio: Boolean get() = !isDir && ext in AUDIO_EXT
+    val isPhoto: Boolean get() = !isDir && ext in PHOTO_EXT
     val isPlayable: Boolean get() = isVideo || isAudio
 
     companion object {
-        val VIDEO_EXT = setOf("mkv", "mp4", "m4v", "avi", "mov", "ts", "m2ts", "webm", "wmv", "mpg", "mpeg", "flv", "iso")
-        val AUDIO_EXT = setOf("mp3", "flac", "aac", "m4a", "ogg", "opus", "wav")
+        val PHOTO_EXT = setOf("jpg", "jpeg", "jpe", "png", "webp", "heic", "heif", "avif", "bmp", "gif")
+        val VIDEO_EXT = setOf("mkv", "mp4", "m4v", "mov", "ts", "m2ts", "webm", "flv", "iso") + legacyVideoExtensions
+        val AUDIO_EXT = setOf("mp3", "flac", "aac", "m4a", "ogg", "opus", "wav") + legacyAudioExtensions
     }
 }
 
@@ -86,6 +103,7 @@ object SmbClient {
 
     // Без %-кодирования: jcifs отдаёт серверу путь как есть, и «TV%20Shows» не находится.
     private fun url(share: Share, path: String, dir: Boolean): String {
+        require(!share.local)
         val base = "smb://${share.host}/${share.share}/"
         val p = path.trim('/')
         return if (dir && p.isNotEmpty()) "$base$p/" else base + p
@@ -127,7 +145,22 @@ object SmbClient {
 
     /** Список каталога. path пустой — корень шары. */
     suspend fun list(share: Share, path: String): List<SmbItem> = withContext(Dispatchers.IO) {
-        val items = dirFile(share, path).listFiles().mapNotNull { f ->
+        val files = try {
+            dirFile(share, path).use { directory ->
+                val entries = directory.listFiles()
+                // Some servers return an empty enumeration for a vanished directory.
+                if (entries.isEmpty() && path.isNotEmpty() && !directory.exists()) throw FileNotFoundException()
+                entries
+            }
+        } catch (error: IOException) {
+            val key = dirKey(share, path)
+            synchronized(dirCache) {
+                dirCache.keys.removeAll { it == key || it.startsWith("$key/") }
+                if (path.isNotEmpty()) dirCache.remove(dirKey(share, path.substringBeforeLast('/', "")))
+            }
+            throw error
+        }
+        val items = files.mapNotNull { f ->
             runCatching {
                 val name = f.name.trimEnd('/')
                 if (name == "." || name == "..") {
@@ -147,7 +180,10 @@ object SmbClient {
             .also { synchronized(dirCache) { dirCache[dirKey(share, path)] = it } }
     }
 
-    suspend fun watchableTree(share: Share, root: SmbItem): Set<String> {
+    suspend fun watchableTree(
+        share: Share, root: SmbItem,
+        listing: suspend (Share, String) -> List<SmbItem> = ::list,
+    ): Set<String> {
         val paths = mutableSetOf(root.path)
         val folders = ArrayDeque(listOf(root.path))
         while (folders.isNotEmpty()) {
@@ -155,7 +191,7 @@ object SmbClient {
             check(folder.count { it == '/' } - root.path.count { it == '/' } < 64) {
                 appText(R.string.folders_are_nested_too_deeply)
             }
-            for (item in list(share, folder)) {
+            for (item in listing(share, folder)) {
                 if ((item.isDir || item.isPlayable) && paths.add(item.path) && item.isDir) {
                     folders.addLast(item.path)
                 }
@@ -304,6 +340,6 @@ object SmbClient {
         override fun close() = raf.close()
     }
 
-    private fun naturalKey(s: String): String =
+    internal fun naturalKey(s: String): String =
         s.lowercase().replace(Regex("(\\d+)")) { "\u0000" + it.value.padStart(8, '0') }
 }

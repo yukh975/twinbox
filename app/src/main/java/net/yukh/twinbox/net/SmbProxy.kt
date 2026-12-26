@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
 class SmbProxy {
     private class Source(name: String, length: () -> Long, val open: (Long) -> InputStream) {
         val ext = name.substringAfterLast('.', "").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }
-        val total: Long? by lazy { runCatching(length).getOrNull()?.takeIf { it >= 0 } }
+        val total: Long? by lazy { runCatching(length).getOrNull() }
     }
 
     private val sources = ConcurrentHashMap<String, Source>()
@@ -30,6 +30,7 @@ class SmbProxy {
     }
 
     fun clear() = sources.clear()
+    fun remove(segment: String) { sources.remove(segment.substringBefore('.')) }
 
     @Synchronized
     private fun ensureStarted() {
@@ -62,6 +63,18 @@ class SmbProxy {
             val out = s.getOutputStream()
             if (src == null || total == null) {
                 out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+                return@use
+            }
+            // Some cloud content providers return UNKNOWN_LENGTH. A full 200 response
+            // delimited by connection close lets the player read forward without a disk copy.
+            if (total < 0) {
+                val head = "HTTP/1.1 200 OK\r\nContent-Type: ${mimeFor(src.ext)}\r\n" +
+                    "Accept-Ranges: none\r\nConnection: close\r\n\r\n"
+                if (parts[0] == "HEAD") out.write(head.toByteArray(Charsets.ISO_8859_1))
+                else src.open(0).use { stream ->
+                    out.write(head.toByteArray(Charsets.ISO_8859_1))
+                    stream.copyTo(out, 64 * 1024)
+                }
                 return@use
             }
             val range = headers["range"]?.let { parseRange(it, total) }
@@ -117,6 +130,11 @@ class SmbProxy {
         "mkv" -> "video/x-matroska"
         "webm" -> "video/webm"
         "avi" -> "video/x-msvideo"
+        "wmv" -> "video/x-ms-wmv"
+        "asf" -> "video/x-ms-asf"
+        "wma" -> "audio/x-ms-wma"
+        "rm", "rmvb" -> "application/vnd.rn-realmedia"
+        "ram", "ra" -> "audio/x-pn-realaudio"
         "mov" -> "video/quicktime"
         "ts", "m2ts" -> "video/mp2t"
         "mpg", "mpeg" -> "video/mpeg"

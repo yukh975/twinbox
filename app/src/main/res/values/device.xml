@@ -1,0 +1,17 @@
+<resources>
+    <string name="device_media">On this device</string>
+    <string name="device_sources">Gallery and folders</string>
+    <string name="device_gallery">Gallery</string>
+    <string name="device_add">Choose from gallery</string>
+    <string name="device_add_hint">Select photos and videos to add to Twinbox.</string>
+    <string name="device_folder">Choose a folder</string>
+    <string name="device_folder_hint">Open files directly, including those missing from the gallery.</string>
+    <string name="device_error">Cannot open the selection. Check access and select the files or folder again.</string>
+    <string name="device_missing">This device has no system file picker.</string>
+    <string name="device_remove">Remove</string>
+    <string name="device_keep_original">Remove from Twinbox? Original files will stay on the device.</string>
+    <string name="device_and_network">Media sources</string>
+    <string name="device_files">Choose individual files</string>
+    <string name="device_cloud">Cloud photos</string>
+    <string name="device_cloud_hint">Choose Google Photos in the system picker settings if available. Then return here and select photos or videos from the gallery.</string>
+</resources>

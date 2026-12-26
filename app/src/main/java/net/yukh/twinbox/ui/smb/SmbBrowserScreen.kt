@@ -1,5 +1,8 @@
 package net.yukh.twinbox.ui.smb
 
+import net.yukh.twinbox.ui.player.StartVideos
+import net.yukh.twinbox.ui.player.VideoQueue
+
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
 import androidx.activity.compose.BackHandler
@@ -24,9 +27,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.*
+import net.yukh.twinbox.ui.photos.*
+import net.yukh.twinbox.data.PhotoRef
+import net.yukh.twinbox.data.PhotoFile
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.CheckCircle
@@ -57,9 +61,14 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import net.yukh.twinbox.smb.isMissingDirectory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import net.yukh.twinbox.data.isInFolder
@@ -67,6 +76,7 @@ import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.Share
 import net.yukh.twinbox.data.favoriteKey
 import net.yukh.twinbox.data.resumeKey
+import net.yukh.twinbox.data.ShareKind
 import net.yukh.twinbox.smb.SmbClient
 import net.yukh.twinbox.smb.orderedBy
 import net.yukh.twinbox.smb.SmbItem
@@ -90,12 +100,14 @@ import net.yukh.twinbox.ui.theme.TextDim
 import net.yukh.twinbox.ui.theme.TextMain
 
 @Composable
-fun SmbBrowserScreen(
+internal fun SmbBrowserScreen(
     repo: AppRepo,
     shareId: String,
     startPath: String,
     favoriteRoot: String?,
+    onPhotos: (PhotoRequest) -> Unit,
     onPlay: (path: String) -> Unit,
+    onPlayAll: (VideoQueue) -> Unit,
     onBack: () -> Unit,
 ) {
     val state by repo.state.collectAsStateWithLifecycle()
@@ -111,12 +123,12 @@ fun SmbBrowserScreen(
         }
         return
     }
-    BrowserScreen(repo, share, state.favorites, state.resume, state.watched, state.smbOrder, startPath, favoriteRoot, onPlay)
+    BrowserScreen(repo, share, state.favorites, state.resume, state.watched, state.smbOrder, startPath, favoriteRoot, onPhotos, onPlay, onPlayAll = onPlayAll)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BrowserScreen(
+internal fun BrowserScreen(
     repo: AppRepo,
     share: Share,
     favorites: List<String>,
@@ -125,22 +137,32 @@ private fun BrowserScreen(
     sortOrder: net.yukh.twinbox.data.SmbOrder,
     startPath: String,
     favoriteRoot: String?,
+    onPhotos: (PhotoRequest) -> Unit,
     onPlay: (String) -> Unit,
+    listing: suspend (Share, String) -> List<SmbItem> = repo.media::list,
+    onPlayAll: (VideoQueue) -> Unit = {},
 ) {
-    var path by rememberSaveable { mutableStateOf(startPath) }
-    var rememberFolder by rememberSaveable { mutableStateOf(true) }
+    val root = favoriteRoot.orEmpty()
+    var path by rememberSaveable { mutableStateOf(startPath.takeIf { it.isInFolder(root) } ?: root) }
+    val atRoot = path == root
     var focusPath by rememberSaveable { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
-    var items by remember { mutableStateOf(emptyList<SmbItem>()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf("") }
-    val listState = rememberSaveable(path, saver = LazyListState.Saver) { LazyListState() }
+    var items by remember(path, reload) { mutableStateOf(emptyList<SmbItem>()) }
+    var loading by remember(path, reload) { mutableStateOf(true) }
+    var error by remember(path, reload) { mutableStateOf("") }
+    val state by repo.state.collectAsStateWithLifecycle()
+    val folderRef = PhotoRef(share.id, path)
+    val grid = state.photos.grid && items.any { it.isPhoto }
+    var videoFolder by remember { mutableStateOf<String?>(null) }
+    var slideFolder by remember { mutableStateOf<PhotoRef?>(null) }
+    var albumPhoto by remember { mutableStateOf<PhotoRef?>(null) }
+    val listState = rememberSaveable(path, saver = LazyGridState.Saver) { LazyGridState() }
+    val targetPath = focusPath.ifBlank { state.lastPhotos[folderRef.key].orEmpty() }
     val itemFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
-    val parent = path.substringBeforeLast('/', "")
-    val focusIndex = items.indexOfFirst { it.path == focusPath }.coerceAtLeast(0)
+    val focusIndex = items.indexOfFirst { it.path == targetPath }.coerceAtLeast(0)
     val scope = rememberCoroutineScope()
-    var selected by remember { mutableStateOf<SmbItem?>(null) }
+    var selected by remember(path, reload) { mutableStateOf<SmbItem?>(null) }
     var menuItem by remember { mutableStateOf<SmbItem?>(null) }
     var menuBusy by remember { mutableStateOf(false) }
     var menuError by remember { mutableStateOf("") }
@@ -149,21 +171,39 @@ private fun BrowserScreen(
     var deleting by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf("") }
     val cancelFocus = remember { FocusRequester() }
-    val ok = remember { intArrayOf(OK_IDLE) }
+    val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+    var pressed by remember(path, reload) { mutableStateOf<SmbItem?>(null) }
+    var consumeRelease by remember(path, reload) { mutableStateOf(false) }
 
-    fun open(to: String, focusAfter: String, saveLocation: Boolean = true) {
-        rememberFolder = saveLocation
+    fun rememberLocation(folder: String) {
+        repo.rememberPosition(null, share.id, folder, favoriteRoot?.takeIf { folder.isInFolder(it) })
+    }
+
+    fun open(to: String, focusAfter: String) {
         focusPath = focusAfter
         path = to
+    }
+
+    fun up() {
+        // Back can be pressed again before the parent listing finishes, especially on SMB.
+        val from = path
+        if (from == root) return
+        val parent = from.substringBeforeLast('/', "")
+        rememberLocation(parent)
+        open(parent, from)
     }
 
     fun activate(item: SmbItem) {
         when {
             item.isDir -> open(item.path, "")
+            item.isPhoto -> {
+                focusPath = ""
+                rememberLocation(path)
+                onPhotos(PhotoRequest(folderRef, PhotoRef(share.id, item.path)))
+            }
             item.isPlayable -> {
                 focusPath = item.path
-                val root = favoriteRoot?.takeIf { path.isInFolder(it) }
-                repo.rememberPosition(null, share.id, path, root)
+                rememberLocation(path)
                 onPlay(item.path)
             }
         }
@@ -183,7 +223,7 @@ private fun BrowserScreen(
             // Смена фокуса меняет приоритет следующего файла, не прерывая текущий.
             val file = selected?.takeIf { it in pending } ?: pending.first()
             pending.remove(file)
-            val info = runCatching { SmbClient.mediaInfo(share, file) }.getOrElse {
+            val info = runCatching { repo.media.mediaInfo(share, file) }.getOrElse {
                 if (it is CancellationException) throw it
                 null
             }?.takeIf { it.durationMs != null || it.width != null && it.height != null }
@@ -211,7 +251,7 @@ private fun BrowserScreen(
         menuError = ""
         scope.launch {
             runCatching {
-                val paths = if (seen && item.isDir) SmbClient.watchableTree(share, item) else setOf(item.path)
+                val paths = if (seen && item.isDir) SmbClient.watchableTree(share, item, repo.media::list) else setOf(item.path)
                 repo.setSmbWatched(share.id, item.path, paths, seen)
             }.onSuccess {
                 menuBusy = false
@@ -242,7 +282,9 @@ private fun BrowserScreen(
         deleting = true
         deleteError = ""
         scope.launch {
-            runCatching { SmbClient.delete(share, item) }
+            runCatching {
+                if (share.local) repo.unlinkPick(share, item.path) else SmbClient.delete(share, item)
+            }
                 .onSuccess {
                     val at = items.indexOf(item)
                     items = items - item
@@ -255,60 +297,96 @@ private fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(path, reload) {
+    val resumed = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+    // Some remotes send only down and up. Handle those as well as native key repeats.
+    LaunchedEffect(pressed, selected, resumed) {
+        val item = pressed ?: return@LaunchedEffect
+        if (!resumed || item != selected) {
+            pressed = null
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(holdMillis)
+        if (pressed == item && menuItem == null && item in items) {
+            pressed = null
+            consumeRelease = true
+            showMenu(item)
+        }
+    }
+    LaunchedEffect(path, reload, resumed) {
+        if (!resumed) {
+            consumeRelease = false
+            return@LaunchedEffect
+        }
         val folder = path
-        val saveLocation = rememberFolder
         suspend fun focusList() {
             when {
-                error.isNotBlank() -> retryFocus.requestWhenReady()
+                error.isNotBlank() || (items.isEmpty() && folder != root) -> retryFocus.requestWhenReady()
                 items.isNotEmpty() -> {
-                    val index = items.indexOfFirst { it.path == focusPath }.coerceAtLeast(0)
+                    val index = items.indexOfFirst { it.path == targetPath }.coerceAtLeast(0)
                     if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
                     itemFocus.requestWhenReady()
                 }
             }
         }
         error = ""
-        val cached = SmbClient.cached(share, path)
-        if (cached != null) {
-            items = cached.orderedBy(sortOrder)
-            loading = false
-            // Иначе фокус уйдёт на строку прежней папки, которая сразу исчезнет.
-            repeat(2) { withFrameNanos { } }
-            focusList()
-        } else {
-            loading = true
-        }
-        runCatching { SmbClient.list(share, folder) }
-            .onSuccess { items = it.orderedBy(sortOrder) }
-            .onFailure {
-                if (it is CancellationException) throw it
-                if (cached == null) error = friendlySmbError(it)
+        // Never mount old thumbnails or navigation targets before verifying this directory.
+        loading = true
+        items = emptyList()
+        try {
+            val fresh = listing(share, folder)
+            if (folder != path) return@LaunchedEffect
+            items = fresh.orderedBy(sortOrder)
+            rememberLocation(folder)
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            if (folder != path) return@LaunchedEffect
+            if (folder != root && failure.isMissingDirectory()) {
+                menuItem = null
+                confirm = null
+                open(folder.substringBeforeLast('/', ""), "")
+                return@LaunchedEffect
             }
-        if (saveLocation && folder == path && error.isBlank()) {
-            val root = favoriteRoot?.takeIf { folder.isInFolder(it) }
-            repo.rememberPosition(null, share.id, folder, root)
+            error = if (share.local) appText(R.string.device_error) else friendlySmbError(failure)
         }
-        if (cached == null) {
-            loading = false
-            withFrameNanos { }
-            focusList()
-        }
+        if (menuItem !in items) menuItem = null
+        if (confirm !in items) confirm = null
+        loading = false
+        withFrameNanos { }
+        if (menuItem == null && confirm == null) focusList()
     }
-    BackHandler(enabled = path.isNotBlank()) { open(parent, path, saveLocation = false) }
+    BackHandler(enabled = !atRoot) { up() }
     BackHandler(enabled = menuItem != null) { closeMenu() }
     BackHandler(enabled = confirm != null) { closeDelete() }
 
+    videoFolder?.let { folder ->
+        StartVideos(share, folder, sortOrder, listing, { videoFolder = null; closeMenu() }) { queue ->
+            videoFolder = null
+            menuItem = null
+            onPlayAll(queue)
+        }
+    }
+    slideFolder?.let { folder ->
+        StartShow(repo, true, { slideFolder = null; closeMenu() }) { deep, _ ->
+            slideFolder = null
+            menuItem = null
+            onPhotos(PhotoRequest(folder, show = true, recursive = deep))
+        }
+    }
+    albumPhoto?.let { ref ->
+        Albums(repo, ref, { albumPhoto = null }, onPhotos)
+    }
     val pad = screenContentPad()
     val tv = isTvDevice()
     Column(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(Modifier.fillMaxWidth().padding(start = pad, end = pad, top = if (tv) 24.dp else 12.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 HeaderBackButton()
-                Text(share.name, fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
+                Text(share.displayName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
+                if (!loading && error.isEmpty()) PhotoActions(repo, folderRef,
+                    selected?.takeIf { it.isPhoto && it in items }?.let { PhotoRef(share.id, it.path) }, items, onPhotos)
             }
             Text(
-                "smb://${share.host}/${share.share}" + if (path.isBlank()) "" else "/$path",
+                share.location + if (path.isBlank()) "" else "/$path",
                 modifier = if (tv) Modifier else Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
                 fontSize = 13.sp, color = TextDim, maxLines = if (tv) 2 else Int.MAX_VALUE,
                 overflow = TextOverflow.Ellipsis,
@@ -339,8 +417,8 @@ private fun BrowserScreen(
         Box(
             Modifier.weight(1f).onPreviewKeyEvent { e ->
                 val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-                if (ok[0] != OK_HELD || !isOk) return@onPreviewKeyEvent false
-                if (e.type == KeyEventType.KeyUp) ok[0] = OK_IDLE
+                if (!consumeRelease || !isOk) return@onPreviewKeyEvent false
+                if (e.type == KeyEventType.KeyUp) consumeRelease = false
                 true
             },
         ) {
@@ -351,11 +429,12 @@ private fun BrowserScreen(
                         .padding(horizontal = pad, vertical = 24.dp),
                 ) {
                     Text(
-                        appText(if (target.isDir) R.string.delete_folder else R.string.delete_file, target.name),
+                        if (share.local) target.name else appText(if (target.isDir) R.string.delete_folder else R.string.delete_file, target.name),
                         fontSize = 24.sp, color = TextMain,
                     )
                     Text(
-                        if (target.isDir) appText(R.string.this_permanently_deletes_the_folder_and)
+                        if (share.local) appText(R.string.device_keep_original)
+                        else if (target.isDir) appText(R.string.this_permanently_deletes_the_folder_and)
                         else appText(R.string.this_permanently_deletes_the_file_from),
                         fontSize = 15.sp, color = TextDim, modifier = Modifier.padding(top = 8.dp),
                     )
@@ -367,33 +446,49 @@ private fun BrowserScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PillButton(if (deleting) appText(R.string.deleting) else appText(R.string.delete), { delete(target) })
+                        PillButton(if (deleting) appText(R.string.deleting) else appText(if (share.local) R.string.device_remove else R.string.delete), { delete(target) })
                         PillButton(appText(R.string.cancel), ::closeDelete, focusRequester = cancelFocus)
                     }
                 }
                 contextItem != null -> Column(
                     Modifier.fillMaxSize()
-                        .then(if (tv) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = pad, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(contextItem.name, fontSize = 24.sp, color = TextMain, maxLines = if (tv) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
                     val canMark = contextItem.isDir || contextItem.isPlayable
                     val seen = resumeKey(share.id, contextItem.path) in watched
+                    if (contextItem.isDir) {
+                        PillButton(appText(R.string.ph_show), {
+                            if (!menuBusy) slideFolder = PhotoRef(share.id, contextItem.path)
+                        }, focusRequester = menuFocus)
+                        PillButton(appText(R.string.video_all), {
+                            if (!menuBusy) videoFolder = contextItem.path
+                        })
+                    }
+                    if (contextItem.isPhoto) {
+                        PillButton(appText(R.string.ph_albums), {
+                            albumPhoto = PhotoRef(share.id, contextItem.path)
+                            closeMenu()
+                        }, focusRequester = menuFocus)
+                    }
                     if (canMark) {
                         val label = when {
                             menuBusy -> appText(R.string.processing_folder)
                             seen -> appText(R.string.mark_as_unwatched)
                             else -> appText(R.string.mark_as_watched)
                         }
-                        PillButton(label, { changeWatched(contextItem, !seen) }, focusRequester = menuFocus)
+                        PillButton(label, { changeWatched(contextItem, !seen) }, focusRequester = menuFocus.takeUnless { contextItem.isDir })
                     }
-                    PillButton(
-                        if (contextItem.isDir) appText(R.string.delete_folder_177) else appText(R.string.delete_file_178),
+                    if (share.kind != ShareKind.TREE) PillButton(
+                        if (share.local) appText(R.string.device_remove)
+                        else if (contextItem.isDir) appText(R.string.delete_folder_177) else appText(R.string.delete_file_178),
                         { if (!menuBusy) askDelete(contextItem) },
-                        focusRequester = if (canMark) null else menuFocus,
+                        focusRequester = if (canMark || contextItem.isPhoto) null else menuFocus,
                     )
-                    PillButton(appText(R.string.cancel), ::closeMenu)
+                    PillButton(appText(R.string.cancel), ::closeMenu,
+                        focusRequester = if (share.kind == ShareKind.TREE && !canMark && !contextItem.isPhoto) menuFocus else null)
                     if (menuError.isNotBlank()) Text(menuError, fontSize = 15.sp, color = Live)
                 }
                 loading -> EmptyState(appText(R.string.opening_folder))
@@ -404,24 +499,37 @@ private fun BrowserScreen(
                     onAction = { reload++ },
                     focusRequester = retryFocus,
                 )
+                items.isEmpty() && !atRoot -> EmptyState(
+                    appText(R.string.folder_is_empty),
+                    actionText = appText(R.string.up),
+                    onAction = ::up,
+                    focusRequester = retryFocus,
+                )
                 items.isEmpty() -> EmptyState(appText(R.string.folder_is_empty))
-                else -> LazyColumn(
-                    Modifier
+                else -> LazyVerticalGrid(
+                    columns = if (grid) GridCells.Adaptive(148.dp) else GridCells.Fixed(1),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = pad)
                         .onPreviewKeyEvent { e ->
                             val item = selected?.takeIf { it in items } ?: return@onPreviewKeyEvent false
-                            // Долгое нажатие OK с пульта combinedClickable не ловит — различаем по автоповтору.
                             if (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter) {
+                                val event = e.nativeKeyEvent
                                 when {
-                                    e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0 -> ok[0] = OK_DOWN
-                                    e.type == KeyEventType.KeyDown -> if (ok[0] == OK_DOWN) {
-                                        ok[0] = OK_HELD
+                                    e.type == KeyEventType.KeyDown && pressed == null -> pressed = item
+                                    e.type == KeyEventType.KeyDown && event.repeatCount > 0 -> {
+                                        pressed = null
+                                        consumeRelease = true
                                         showMenu(item)
                                     }
-                                    e.type == KeyEventType.KeyUp -> {
-                                        if (ok[0] == OK_DOWN) activate(item)
-                                        ok[0] = OK_IDLE
+                                    e.type == KeyEventType.KeyUp && pressed != null -> {
+                                        val same = pressed == item
+                                        pressed = null
+                                        if (same && !event.isCanceled) {
+                                            if (event.eventTime - event.downTime >= holdMillis) showMenu(item)
+                                            else activate(item)
+                                        }
                                     }
                                 }
                                 return@onPreviewKeyEvent true
@@ -431,7 +539,7 @@ private fun BrowserScreen(
                             val wrapTo = when {
                                 items.size < 2 -> null
                                 e.key == Key.DirectionDown && at == items.lastIndex -> items.first()
-                                e.key == Key.DirectionUp && at == 0 -> items.last()
+                                e.key == Key.DirectionUp && at == 0 -> null
                                 else -> null
                             }
                             if (wrapTo != null) {
@@ -453,7 +561,8 @@ private fun BrowserScreen(
                     state = listState,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    itemsIndexed(items, key = { _, it -> it.path }) { index, it ->
+                    itemsIndexed(items, key = { _, it -> it.path },
+                        span = { _, entry -> GridItemSpan(if (grid && entry.isPhoto) 1 else maxLineSpan) }) { index, it ->
                         val key = resumeKey(share.id, it.path)
                         val stoppedAt = if (it.isPlayable) resume[key] else null
                         val seen = key in watched
@@ -470,6 +579,10 @@ private fun BrowserScreen(
                                 openModifier = Modifier.onFocusChanged { f -> if (f.isFocused) selected = it },
                                 starModifier = Modifier.onFocusChanged { f -> if (f.isFocused) selected = null },
                             )
+                        } else if (it.isPhoto) {
+                            PhotoTile(repo, PhotoFile(share, it), grid, state.photos.cacheMb,
+                                Modifier.onFocusChanged { f -> if (f.isFocused) selected = it },
+                                itemFocus.takeIf { index == focusIndex }, { activate(it) }, { showMenu(it) })
                         } else FocusLine(
                             icon = when {
                                 stoppedAt != null -> Icons.Filled.PauseCircleFilled
@@ -498,13 +611,9 @@ private fun BrowserScreen(
                 }
             }
         }
-        if (tv) HintBar(listOf("OK" to appText(R.string.open), OK_HOLD to appText(R.string.menu), "BACK" to if (path.isBlank()) appText(R.string.back) else appText(R.string.up)))
+        if (tv) HintBar(listOf("OK" to appText(R.string.open), OK_HOLD to appText(R.string.menu), "BACK" to if (atRoot) appText(R.string.back) else appText(R.string.up)))
     }
 }
-
-private const val OK_IDLE = 0
-private const val OK_DOWN = 1
-private const val OK_HELD = 2
 
 private fun humanSize(bytes: Long): String {
     if (bytes <= 0) return ""

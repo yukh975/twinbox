@@ -75,7 +75,7 @@ fun Modifier.tvFocusRing(shape: Shape, enabled: Boolean = true, color: Color? = 
     val accent = color ?: MaterialTheme.colorScheme.primary
     // Рамка 3dp — видно с дивана, но не «жирно»; пока фокус «внутри»
     // карточки, её рамка тоже горит (hasFocus).
-    this.onFocusChanged { focused = it.isFocused || it.hasFocus }
+    this.wakeFocus().onFocusChanged { focused = it.isFocused || it.hasFocus }
         .border(if (focused) 3.dp else 1.dp, if (focused) accent else Color.Transparent, shape)
 }
 
@@ -145,10 +145,12 @@ fun AutoFocus(requester: FocusRequester, vararg keys: Any?) {
 /** Resolve the current row on return, even if a recent item has moved. */
 @Composable
 internal fun RestoreListFocus(list: LazyListState, index: Int, focus: FocusRequester, vararg keys: Any?) {
+    val ambient = net.yukh.twinbox.ui.common.LocalAmbient.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val current by rememberUpdatedState(index)
     LaunchedEffect(lifecycle, list, *keys) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (ambient != null && (ambient.sleeping || ambient.restoring)) return@repeatOnLifecycle
             val row = current
             if (row >= 0) {
                 if (list.layoutInfo.visibleItemsInfo.none { it.index == row }) list.scrollToItem(row)

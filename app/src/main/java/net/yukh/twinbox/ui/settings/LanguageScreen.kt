@@ -1,6 +1,8 @@
 package net.yukh.twinbox.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -21,7 +23,7 @@ fun LanguageScreen(language: AppLanguage, onSelect: (AppLanguage) -> Unit) {
     AutoFocus(selectedFocus, language)
     ScreenScaffold(stringResource(R.string.app_language), showBack = true) {
         Column(
-            Modifier.padding(horizontal = screenContentPad()),
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = screenContentPad()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             AppLanguage.entries.forEach { option ->
@@ -30,6 +32,13 @@ fun LanguageScreen(language: AppLanguage, onSelect: (AppLanguage) -> Unit) {
                     trailing = if (option == language) stringResource(R.string.selected_option) else "",
                     focusRequester = if (option == language) selectedFocus else null,
                 ) { onSelect(option) }
+            }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            ResetControl(stringResource(R.string.app_language), language != AppLanguage.SYSTEM) {
+                if (AppLanguage.SYSTEM.save(context)) {
+                    (context as? android.app.Activity)?.recreate()
+                    true
+                } else false
             }
         }
     }

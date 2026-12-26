@@ -20,6 +20,9 @@
     <uses-feature android:name="android.software.leanback" android:required="true" />
     <queries>
         <intent>
+            <action android:name="android.provider.action.PICK_IMAGES_SETTINGS" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>

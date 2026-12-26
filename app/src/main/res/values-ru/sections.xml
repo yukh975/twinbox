@@ -1,0 +1,34 @@
+<resources>
+    <string name="television">Телевидение</string>
+    <string name="general">Общие</string>
+    <string name="general_hint">Язык, главный экран и запуск</string>
+    <string name="television_hint">Плейлисты, программа и буфер</string>
+    <string name="network_hint">Серверы, папки и сортировка</string>
+    <string name="player_hint">Звук, субтитры и изображение</string>
+    <string name="photos_hint">Показ, музыка и альбомы</string>
+    <string name="data_hint">Память, кэш и резервные копии</string>
+    <string name="short_tv">ТВ</string>
+    <string name="short_files">Файлы</string>
+    <string name="short_photos">Фото</string>
+    <string name="short_player">Плеер</string>
+    <string name="short_guide">Программа</string>
+    <string name="short_device">Устройство</string>
+    <string name="short_link">Ссылка</string>
+    <string name="short_about">О программе</string>
+    <string name="short_privacy">Версия и приватность</string>
+    <string name="short_libraries">Медиатеки в сети</string>
+    <string name="short_home">Язык и запуск</string>
+    <string name="short_tv_hint">Плейлисты и эфир</string>
+    <string name="short_network_hint">Серверы и папки</string>
+    <string name="short_player_hint">Звук и видео</string>
+    <string name="short_photos_hint">Показ и альбомы</string>
+    <string name="short_data_hint">Память и копии</string>
+    <string name="short_counts">Серверы %1$d · Избранное %2$d</string>
+    <string name="watched_threshold">Отметка о просмотре до конца видео</string>
+    <string name="watched_disabled">Отключено</string>
+    <string name="watched_help">При перемотке вперёд или переходе к следующему файлу</string>
+    <string name="watched_sec">%1$d секунд</string>
+    <string name="watched_min">1 минута</string>
+    <string name="watched_mins">%1$d минуты</string>
+    <string name="watched_five">5 минут</string>
+</resources>

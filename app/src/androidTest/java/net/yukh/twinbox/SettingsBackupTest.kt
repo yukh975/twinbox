@@ -19,6 +19,7 @@ class SettingsBackupTest {
         resume = mapOf("s|movie.mkv" to 125000L),
         watched = setOf("s|previous.mkv"),
         iptvBufferSec = 15,
+        watchedBeforeEndSec = 180,
     )
 
     @Test fun preservesSettingsWithoutStalePlaylistData() {

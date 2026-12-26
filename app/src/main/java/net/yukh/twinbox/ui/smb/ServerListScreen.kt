@@ -1,5 +1,6 @@
 package net.yukh.twinbox.ui.smb
 
+import net.yukh.twinbox.ui.common.wakeFocus
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
 import net.yukh.twinbox.ui.common.buttonSurface
@@ -92,10 +93,10 @@ fun ServerListScreen(
         ) {
             HeaderBackButton()
             Column(Modifier.weight(1f)) {
-                Text(appText(R.string.network), fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
+                Text(appText(R.string.smb_shares), fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
                 Text(
                     if (state.servers.isEmpty()) appText(R.string.smb_server_address_username_and_password)
-                    else smbCounts(state.servers.size, state.favoriteFolders().size),
+                    else smbCounts(state.servers.size, state.favoriteFolders().count { !it.first.local }),
                     fontSize = 14.sp, color = TextDim,
                 )
             }
@@ -154,6 +155,7 @@ internal fun ShareRow(
         Row(
             Modifier
                 .weight(1f)
+                .wakeFocus()
                 .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
                 .then(openModifier)
                 .let {
@@ -192,12 +194,11 @@ internal fun ShareRow(
 
 @Composable
 private fun ServerRow(server: Server, sharesCount: Int, focusRequester: FocusRequester?, onClick: () -> Unit) {
-    val tv = isTvDevice()
     FocusRow(onClick = onClick, focusRequester = focusRequester) { focused ->
         Icon(Icons.Filled.Folder, null, tint = if (focused) Accent else TextDim, modifier = Modifier.size(26.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(server.name.ifBlank { server.host }, fontSize = 18.sp, color = if (focused) Accent else TextMain, maxLines = if (tv) 1 else Int.MAX_VALUE)
+            Text(server.name.ifBlank { server.host }, fontSize = 18.sp, color = if (focused) Accent else TextMain)
             Text(
                 buildString {
                     append("smb://").append(server.host)
@@ -205,8 +206,7 @@ private fun ServerRow(server: Server, sharesCount: Int, focusRequester: FocusReq
                     if (sharesCount > 0) append(appText(R.string.shares)).append(sharesCount)
                     if (server.error.isNotBlank()) append(" · ").append(server.error)
                 },
-                fontSize = 13.sp, color = if (server.error.isNotBlank()) Live else TextDim, maxLines = if (tv) 1 else Int.MAX_VALUE,
-                overflow = TextOverflow.Ellipsis,
+                fontSize = 13.sp, color = if (server.error.isNotBlank()) Live else TextDim,
             )
         }
         if (server.error.isBlank()) Text("→", fontSize = 20.sp, color = TextDim)

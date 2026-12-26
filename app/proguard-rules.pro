@@ -15,3 +15,6 @@
 -keepclassmembers class jcifs.** { *; }
 -dontwarn jcifs.**
 -keep class * implements jcifs.Configurable { *; }
+
+# LibVLC JNI resolves Java classes, callbacks and fields by name.
+-keep class org.videolan.libvlc.** { *; }

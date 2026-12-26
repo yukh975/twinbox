@@ -1,6 +1,7 @@
 package net.yukh.twinbox.data
 
 import net.yukh.twinbox.R
+import net.yukh.twinbox.appText
 import net.yukh.twinbox.appQuantity
 import android.content.Context
 import android.util.Log
@@ -12,6 +13,9 @@ import kotlinx.serialization.json.Json
 /** Каналы и EPG из M3U/XMLTV и шары SMB. Всё — простой JSON в filesDir. */
 @Serializable
 data class AppState(
+    val photos: PhotoSettings = PhotoSettings(),
+    val photoAlbums: List<PhotoAlbum> = emptyList(),
+    val lastPhotos: Map<String, String> = emptyMap(),
     val playlists: List<Playlist> = emptyList(),
     /** SMB-серверы: адрес + логин/пароль, внутри — список шар (как в Kodi) */
     val servers: List<Server> = emptyList(),
@@ -44,6 +48,7 @@ data class AppState(
     val subtitleColor: SubtitleColor = SubtitleColor.AUTO,
     val fileBehavior: FileBehavior = FileBehavior.ASK,
     val autoNext: Boolean = false,
+    val watchedBeforeEndSec: Int = 60,
     val bufferSec: Int = 5,
     val iptvBufferSec: Int? = null,
     val hideAdultCategories: Boolean = false,
@@ -70,7 +75,10 @@ enum class FileBehavior { ASK, RESUME, RESTART }
 
 val SUBTITLE_SIZES = listOf(75, 100, 125, 150, 200)
 val OSD_SECONDS = listOf(3, 5, 6, 10, 15, 30)
-val START_SECTIONS = listOf(HomeSection.IPTV, HomeSection.GUIDE, HomeSection.SMB, HomeSection.DLNA, HomeSection.LINK)
+val WATCHED_BEFORE_END = listOf(0, 10, 15, 30, 60, 120, 180, 300)
+fun AppState.watchedThreshold() = watchedBeforeEndSec.takeIf { it in WATCHED_BEFORE_END } ?: 60
+
+val START_SECTIONS = listOf(HomeSection.IPTV, HomeSection.GUIDE, HomeSection.SMB, HomeSection.DEVICE, HomeSection.DLNA, HomeSection.LINK)
 fun AppState.visibleStart() = startSection?.takeIf { it in START_SECTIONS && it !in hiddenSections }
 
 enum class StorageItem { GUIDE, LOGOS, SMB, CHANNEL_HISTORY, FILE_HISTORY }
@@ -82,7 +90,7 @@ fun AppState.clearHistory(item: StorageItem): AppState = when (item) {
 }
 
 @Serializable
-enum class HomeSection { IPTV, GUIDE, SMB, DLNA, LINK, FOLDERS, FAVORITES, RECENT, CONTINUE }
+enum class HomeSection { IPTV, GUIDE, SMB, DLNA, LINK, FOLDERS, FAVORITES, RECENT, CONTINUE, DEVICE }
 
 @Serializable
 enum class SmbOrder { NAME, DATE, SIZE }
@@ -156,7 +164,32 @@ data class Share(
     val user: String = "",
     val password: String = "",
     val kind: ShareKind = ShareKind.SMB,
-)
+    val treeUri: String = "",
+    val picks: List<LocalPick> = emptyList(),
+) {
+    val local get() = kind != ShareKind.SMB
+    val displayName get() = if (kind == ShareKind.GALLERY) appText(R.string.device_gallery) else name
+    val location get() = if (local) displayName else "smb://$host/$share"
+}
+
+@Serializable
+data class LocalPick(val uri: String, val name: String, val size: Long, val modified: Long = 0)
+
+internal fun AppState.dropSources(ids: Set<String>): AppState {
+    if (ids.isEmpty()) return this
+    fun keep(key: String) = key.substringBefore('|') !in ids
+    return mapPhotoRefs { ref -> ref.takeUnless { it.shareId in ids } }.copy(
+        shares = shares.filterNot { it.id in ids },
+        favorites = favorites.filter(::keep),
+        favoriteFolderPaths = favoriteFolderPaths.filterKeys(::keep),
+        smbFolderPaths = smbFolderPaths - ids,
+        lastShareId = lastShareId?.takeUnless { it in ids },
+        lastPath = if (lastShareId in ids) "" else lastPath,
+        resume = resume.filterKeys(::keep),
+        resumeCard = resumeCard?.takeIf { keep(it.key) },
+        watched = watched.filterTo(mutableSetOf(), ::keep),
+    )
+}
 
 fun resumeKey(shareId: String?, path: String?): String = "${shareId.orEmpty()}|${path.orEmpty()}"
 
@@ -170,7 +203,6 @@ fun AppState.smbStartPath(shareId: String): String =
 
 fun AppState.favoriteStartPath(shareId: String, folder: String): String =
     favoriteFolderPaths[favoriteKey(shareId, folder)]?.takeIf { it.isInFolder(folder) }
-        ?: smbStartPath(shareId).takeIf { it.isInFolder(folder) }
         ?: folder
 
 fun AppState.favoriteFolders(): List<Pair<Share, String>> = favorites.mapNotNull { key ->
@@ -186,10 +218,10 @@ fun smbCounts(servers: Int, favoriteFolders: Int): String {
 
 fun shareId(host: String, name: String) = "sh-$host-${name.lowercase()}"
 
-fun Share.isOn(server: Server) = host == server.host && user == server.user && domain == server.domain
+fun Share.isOn(server: Server) = !local && host == server.host && user == server.user && domain == server.domain
 
 @Serializable
-enum class ShareKind { SMB }
+enum class ShareKind { SMB, TREE, GALLERY }
 
 internal val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
 

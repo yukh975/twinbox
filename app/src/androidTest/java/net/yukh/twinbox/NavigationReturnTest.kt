@@ -78,6 +78,47 @@ class NavigationReturnTest {
         } finally { servers.forEach { repo.removeServer(it.id) } }
     }
 
+    @Test fun hidingResumeShortcutKeepsPositionAndDoesNotHideTheNextVideo() {
+        val server = repo.addServer("hide.invalid", "", "", "")
+        try {
+            repo.rememberShare(server, "Movies")
+            val id = net.yukh.twinbox.data.shareId(server.host, "Movies")
+            val session = repo.beginFilePlayback()
+            val card = checkNotNull(repo.saveResume(id, "episode.mkv", 45000, session))
+            compose.setContent {
+                HomeScreen(repo, {}, {}, {}, {}, {}, {}, {}, {}, onLinkConsumed = {}, onImported = {},
+                    onResumeFile = { _, _ -> error("Hide must not launch the file") })
+            }
+            compose.waitUntil(5000) {
+                compose.onAllNodes(hasTestTag("section-tv") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("episode.mkv").performScrollTo()
+                .performSemanticsAction(SemanticsActions.RequestFocus)
+                .performKeyInput { pressKey(Key.DirectionRight) }
+            val hide = compose.onNodeWithContentDescription(appText(R.string.hide_resume_card))
+            val file = compose.onNodeWithText("episode.mkv")
+            val target = hide.assertIsFocused().fetchSemanticsNode().boundsInRoot
+            val bounds = file.fetchSemanticsNode().boundsInRoot
+            check(target.top == bounds.top && target.right == bounds.right)
+            hide.performKeyInput { pressKey(Key.DirectionLeft) }
+            file.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+            hide.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.waitForIdle()
+            compose.onNodeWithText(appText(R.string.continue_watching)).assertDoesNotExist()
+            compose.onNode(isFocused()).assertIsDisplayed()
+            check(repo.saveResume(id, "episode.mkv", 45100, session) == null)
+            val saved = PrefsStore(InstrumentationRegistry.getInstrumentation().targetContext).load()
+            check(saved.resumeCard == null && saved.resume[card.key] == 45000L)
+            val next = repo.saveResume(id, "next.mkv", 12000, repo.beginFilePlayback())
+            repo.dismissResumeCard(card)
+            check(next != null && repo.state.value.resumeCard == next)
+            compose.onNodeWithText("next.mkv").assertExists()
+            hide.performScrollTo().performTouchInput { click() }
+            compose.onNodeWithText("next.mkv").assertDoesNotExist()
+            check(repo.resumePosition(id, "next.mkv") == 12000L)
+        } finally { repo.removeServer(server.id) }
+    }
+
     @Test fun homeShowsOnlyMostRecentUnfinishedVideoWithFullFolder() {
         val server = repo.addServer("nas.invalid", "", "", "")
         try {

@@ -45,6 +45,8 @@ import java.util.Locale
  */
 class AppRepo(private val context: Context, appScope: CoroutineScope) {
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    val media = MediaFiles(context)
+    val photoStore = PhotoStore(context.cacheDir, media::list) { media.stream(it.share, it.item.path, 0) }
     private val prefs = PrefsStore(context)
     private val _state = MutableStateFlow(prefs.load())
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -119,8 +121,12 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
     suspend fun restoreSettings(snapshot: SettingsSnapshot) = withContext(Dispatchers.IO) {
         syncLock.withLock {
             synchronized(this@AppRepo) {
-                val restored = snapshot.state
+                val local = _state.value.shares.filter { it.local }
+                val restored = snapshot.state.copy(shares = snapshot.state.shares.filterNot { source ->
+                    source.local || local.any { it.id == source.id }
+                } + local)
                 check(prefs.save(restored)) { appText(R.string.could_not_save_settings) }
+                photoStore.clear()
                 playlistLoader.clearForRestore()
                 net.yukh.twinbox.smb.SmbClient.clearForRestore()
                 activeGuideKey = null
@@ -174,6 +180,36 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         } ?: 0L, System.currentTimeMillis()))
     }
 
+    fun setPhotos(settings: PhotoSettings) = update { it.copy(photos = settings) }
+
+    fun rememberPhoto(ref: PhotoRef) = update {
+        val key = favoriteKey(ref.shareId, ref.folder)
+        it.copy(lastPhotos = it.lastPhotos + (key to ref.path))
+    }
+
+    fun newAlbum(name: String, ref: PhotoRef) = update {
+        val album = PhotoAlbum(java.util.UUID.randomUUID().toString(), name.trim(), listOf(ref))
+        it.copy(photoAlbums = it.photoAlbums + album)
+    }
+
+    fun toggleAlbumPhoto(id: String, ref: PhotoRef) = update { st ->
+        st.copy(photoAlbums = st.photoAlbums.map {
+            if (it.id != id) it else it.copy(photos = if (ref in it.photos) it.photos - ref else it.photos + ref)
+        })
+    }
+
+    fun removeAlbum(id: String) = update { it.copy(photoAlbums = it.photoAlbums.filterNot { album -> album.id == id }) }
+
+    @Synchronized
+    fun resetGroup(group: SettingsGroup): Boolean {
+        val now = _state.value
+        val next = now.defaultsFor(group)
+        if (now == next || !prefs.save(next)) return false
+        _state.value = next
+        if (group == SettingsGroup.IPTV || group == SettingsGroup.IPTV_OPTIONS) scheduleRefresh()
+        return true
+    }
+
     fun setPlaylistHours(hours: Int) {
         update { it.copy(playlistHours = hours) }
         scheduleRefresh()
@@ -210,6 +246,10 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
     fun setSubtitlePercent(value: Int) = update { it.copy(subtitlePercent = value) }
     fun setSubtitleColor(value: SubtitleColor) = update { it.copy(subtitleColor = value) }
     fun setFileBehavior(value: FileBehavior) = update { it.copy(fileBehavior = value) }
+    fun setWatchedThreshold(seconds: Int) {
+        require(seconds in WATCHED_BEFORE_END)
+        update { it.copy(watchedBeforeEndSec = seconds) }
+    }
     fun setAutoNext(on: Boolean) = update { it.copy(autoNext = on) }
 
     fun setBufferSec(sec: Int) = update { it.copy(bufferSec = sec, iptvBufferSec = it.iptvBufferSeconds()) }
@@ -302,7 +342,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         }.distinctBy { it.id }
         fun renamed(id: String) = moved[id] ?: id
         fun renamedFolder(key: String) = key.substringBefore('|').let { renamed(it) + key.removePrefix(it) }
-        st.copy(
+        st.mapPhotoRefs { it.copy(shareId = renamed(it.shareId)) }.copy(
             servers = st.servers.map { if (it.id == server.id) server else it },
             shares = shares,
             favorites = st.favorites.map(::renamedFolder).distinct(),
@@ -328,7 +368,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         val server = st.servers.firstOrNull { it.id == id } ?: return@update st
         val rest = st.servers - server
         val gone = st.shares.filter { s -> s.isOn(server) && rest.none { s.isOn(it) } }.map { it.id }.toSet()
-        st.copy(
+        st.mapPhotoRefs { ref -> ref.takeUnless { it.shareId in gone } }.copy(
             servers = rest,
             shares = st.shares.filterNot { it.id in gone },
             favorites = st.favorites.filter { it.substringBefore('|') !in gone },
@@ -356,8 +396,30 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         }
     }
 
+    suspend fun addDeviceMedia(selection: List<android.net.Uri>, tree: Boolean): String = withContext(Dispatchers.IO) {
+        val source = if (tree) media.tree(selection.single()) else {
+            media.gallery(state.value.shares.find { it.kind == ShareKind.GALLERY }, selection)
+        }
+        update { it.copy(shares = it.shares.filterNot { old -> old.id == source.id } + source) }
+        source.id
+    }
+
+    suspend fun disconnect(source: Share) = withContext(Dispatchers.IO) {
+        require(source.local)
+        update { it.dropSources(setOf(source.id)) }
+        media.forget(source)
+        photoStore.clear()
+    }
+
+    suspend fun unlinkPick(source: Share, path: String) = withContext(Dispatchers.IO) {
+        require(source.kind == ShareKind.GALLERY)
+        val pick = source.picks.single { it.name == path }
+        updateShare(source.copy(picks = source.picks - pick))
+        media.forget(source.copy(picks = listOf(pick)))
+    }
+
     fun removeShare(id: String) = update { st ->
-        st.copy(
+        st.mapPhotoRefs { ref -> ref.takeUnless { it.shareId == id } }.copy(
             shares = st.shares.filterNot { it.id == id },
             favorites = st.favorites.filterNot { it.substringBefore('|') == id },
             favoriteFolderPaths = st.favoriteFolderPaths.filterKeys { it.substringBefore('|') != id },
@@ -376,7 +438,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         val parent = path.substringBeforeLast('/', "")
         val lastGone = st.lastShareId == shareId && st.lastPath.isInFolder(path)
         val savedFolder = st.smbFolderPaths[shareId]
-        st.copy(
+        st.mapPhotoRefs { ref -> ref.takeUnless { it.shareId == shareId && it.path.isInFolder(path) } }.copy(
             resume = st.resume.filterKeys { !gone(it) },
             watched = st.watched.filterNot(::gone).toSet(),
             favorites = st.favorites.filterNot(::gone),
@@ -401,15 +463,26 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
 
     fun rememberPosition(channelKey: String?, shareId: String?, path: String, favoriteRoot: String? = null) = update {
         val favorite = favoriteRoot?.let { root -> shareId?.let { id -> favoriteKey(id, root) } }
+        // Bookmarks (even a bookmarked share root) are independent entry points.
+        if (favorite != null) {
+            return@update if (favorite in it.favorites && path.isInFolder(favoriteRoot)) {
+                it.copy(favoriteFolderPaths = it.favoriteFolderPaths + (favorite to path))
+            } else it
+        }
         it.copy(
-            favoriteFolderPaths = if (favorite != null && favorite in it.favorites) {
-                it.favoriteFolderPaths + (favorite to path)
-            } else it.favoriteFolderPaths,
             lastChannelKey = channelKey ?: it.lastChannelKey,
             lastShareId = shareId ?: it.lastShareId,
             lastPath = if (shareId != null) path else it.lastPath,
             smbFolderPaths = if (shareId != null) it.smbFolderPaths + (shareId to path) else it.smbFolderPaths,
         )
+    }
+
+    /** Drop only this shortcut and its preview. Ignore a late save from the stopped player. */
+    @Synchronized
+    internal fun dismissResumeCard(card: ResumeCard) {
+        if (state.value.resumeCard != card) return
+        fileSession++
+        update { it.copy(resumeCard = null) }
     }
 
     /** Starting a file consumes the home shortcut, never another file's seek position. */

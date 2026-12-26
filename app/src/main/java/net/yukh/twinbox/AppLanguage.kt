@@ -12,8 +12,8 @@ enum class AppLanguage(val tag: String, val labelRes: Int) {
     ENGLISH("en", R.string.language_english),
     CHINESE("zh-Hans-CN", R.string.language_simplified_chinese);
 
-    fun save(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, tag).apply()
+    fun save(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, tag).commit()
     }
 
     companion object {

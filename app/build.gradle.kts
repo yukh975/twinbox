@@ -198,7 +198,15 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.exoplayer.rtsp)
     implementation(libs.androidx.media3.ui)
+    // The player is only initialized for legacy files. Play delivers the device ABI.
+    implementation("org.videolan.android:libvlc-all:3.7.8") {
+        exclude(group = "androidx.legacy", module = "legacy-support-v4")
+        // The Android binding is Java. Keep the Kotlin runtime aligned with our compiler.
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+    }
 
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("org.aomedia.avif.android:avif:1.3.0.841110fd")
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

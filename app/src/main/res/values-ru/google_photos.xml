@@ -1,0 +1,17 @@
+<resources>
+    <string name="gp_title">Google Фото</string>
+    <string name="gp_hint">Выберите фото и видео на телефоне по QR-коду.</string>
+    <string name="gp_scan">Отсканируйте код телефоном</string>
+    <string name="gp_match">Сверьте код на телефоне, войдите в Google и подтвердите выбор. QR-код действует 5 минут.</string>
+    <string name="gp_waiting">Выберите фото и видео на телефоне и нажмите «Готово».</string>
+    <string name="gp_temporary">Временный доступ · «Назад» отключит телевизор</string>
+    <string name="gp_disconnect">Отключиться</string>
+    <string name="gp_expired">Сеанс завершён. Для подключения отсканируйте новый QR-код.</string>
+    <string name="gp_failed">Не удалось подключиться. Проверьте сеть и попробуйте снова.</string>
+    <string name="gp_denied">Google не предоставил доступ. Проверьте, что вы вошли в тестовый аккаунт.</string>
+    <string name="gp_limit">Слишком много запросов. Повторите через минуту.</string>
+    <string name="gp_empty">Нет выбранных фото или видео.</string>
+    <string name="gp_video">Видео</string>
+    <string name="gp_photo">Фото</string>
+    <string name="gp_processing">Видео в Google Фото пока недоступно</string>
+</resources>

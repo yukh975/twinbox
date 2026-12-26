@@ -1,0 +1,13 @@
+Twinbox uses the unmodified LibVLC Android library from VideoLAN for legacy media.
+LibVLC Android 3.7.8, copyright VLC authors and VideoLAN.
+GNU Lesser General Public License version 2.1 or later (see LGPL-2.1.txt).
+The library is supplied without any warranty.
+
+Source and build instructions
+https://code.videolan.org/videolan/libvlcjni
+https://code.videolan.org/videolan/vlc
+https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.8/
+
+Twinbox sources and Gradle build files
+https://github.com/yukh975/twinbox
+To rebuild with a modified library, substitute the libvlc-all dependency in app/build.gradle.kts.

@@ -1,5 +1,10 @@
 package net.yukh.twinbox.ui.player
 
+import net.yukh.twinbox.ui.common.LocalAmbient
+import net.yukh.twinbox.ui.common.wakeFocus
+import net.yukh.twinbox.ui.common.keepPresentationAwake
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
 import android.util.Log
@@ -85,8 +90,10 @@ import net.yukh.twinbox.data.FileBehavior
 import net.yukh.twinbox.iptv.TvChannel
 import net.yukh.twinbox.iptv.hhmm
 import net.yukh.twinbox.net.NetworkMedia
+import net.yukh.twinbox.net.legacyFormat
+import net.yukh.twinbox.data.watchedThreshold
+import net.yukh.twinbox.net.resolveRam
 import net.yukh.twinbox.net.SmbProxy
-import net.yukh.twinbox.smb.SmbClient
 import net.yukh.twinbox.smb.SmbItem
 import net.yukh.twinbox.smb.orderedBy
 import net.yukh.twinbox.ui.common.PillButton
@@ -105,7 +112,7 @@ import net.yukh.twinbox.ui.theme.TextMain
 private const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Twinbox/1.0"
 
 @Composable
-fun PlayerScreen(
+internal fun PlayerScreen(
     repo: AppRepo,
     proxy: SmbProxy,
     channelId: String?,
@@ -115,6 +122,61 @@ fun PlayerScreen(
     onSwitchChannel: (TvChannel) -> Unit,
     onNext: (String) -> Unit,
     networkMedia: NetworkMedia? = null,
+    queue: VideoQueue? = null,
+    automatic: Boolean = false,
+) {
+    remember { PlayerUiState() }.Content(
+        repo, proxy, channelId, shareId, smbPath, onExit, onSwitchChannel, onNext, networkMedia, queue, automatic,
+    )
+}
+
+// Keep the lifetime of unkeyed player state while avoiding the Android DEX register
+// limit in this composable. Source-specific state remains keyed inside Content.
+private class PlayerUiState {
+    var listOpen by mutableStateOf(false)
+    var error by mutableStateOf("")
+    var attempt by mutableIntStateOf(0)
+    var started by mutableStateOf(false)
+    var reconnects by mutableIntStateOf(0)
+    var unavailable by mutableStateOf(false)
+    var positionMs by mutableLongStateOf(0L)
+    var durationMs by mutableLongStateOf(C.TIME_UNSET)
+    var playing by mutableStateOf(true)
+    var tracks by mutableStateOf<List<TrackChoice>>(emptyList())
+    var quality by mutableStateOf("")
+    var videoSize by mutableStateOf(VideoSize.UNKNOWN)
+    var currentAudio by mutableIntStateOf(0)
+    var currentSubs by mutableIntStateOf(-1)
+    var rootFocused by mutableStateOf(false)
+    var barFocused by mutableStateOf(false)
+    var timerOpen by mutableStateOf(false)
+    var scaleOpen by mutableStateOf(false)
+    var queueOpen by mutableStateOf(false)
+    var keyTick by mutableIntStateOf(0)
+    var backEaten by mutableStateOf(false)
+    var okHeld by mutableStateOf(false)
+    val focusRoot = FocusRequester()
+    val retryFocus = FocusRequester()
+    val queueFocus = FocusRequester()
+    val timerFocus = FocusRequester()
+    var returnControl by mutableStateOf<FocusRequester?>(null)
+    val viewModeFocus = FocusRequester()
+    val playFocus = FocusRequester()
+}
+
+@Composable
+private fun PlayerUiState.Content(
+    repo: AppRepo,
+    proxy: SmbProxy,
+    channelId: String?,
+    shareId: String?,
+    smbPath: String?,
+    onExit: () -> Unit,
+    onSwitchChannel: (TvChannel) -> Unit,
+    onNext: (String) -> Unit,
+    networkMedia: NetworkMedia?,
+    queue: VideoQueue?,
+    automatic: Boolean,
 ) {
     val channels by repo.channels.collectAsStateWithLifecycle()
     val epg by repo.epg.collectAsStateWithLifecycle()
@@ -126,6 +188,10 @@ fun PlayerScreen(
     val share: Share? = remember(shareId, state.shares) { state.shares.firstOrNull { it.id == shareId } }
     val isTv = channel != null
     val phone = !isTvDevice()
+    val ambient = LocalAmbient.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val foreground = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && ambient?.sleeping != true
+    var initiated by remember(channelId) { mutableStateOf(!automatic) }
     val rtsp = networkMedia?.url?.startsWith("rtsp:", ignoreCase = true) == true
     val stopInBackground = rtsp || (!phone && (channelId != null || networkMedia != null))
     val previousChannel = remember(channel, channels, state.recentChannels) {
@@ -134,30 +200,17 @@ fun PlayerScreen(
 
     var overlay by remember(channelId, shareId, smbPath, networkMedia) { mutableStateOf(PlayerOverlay.STARTUP) }
     val osd = overlay != PlayerOverlay.HIDDEN
-    var listOpen by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    var attempt by remember { mutableIntStateOf(0) }
-    var started by remember { mutableStateOf(false) }
-    var reconnects by remember { mutableIntStateOf(0) }
-    var unavailable by remember { mutableStateOf(false) }
     val skipChain = remember(channelId) { if (channelId != null && channelId == repo.skipTarget) repo.skipChain else 0 }
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(C.TIME_UNSET) }
-    var playing by remember { mutableStateOf(true) }
-    var tracks by remember { mutableStateOf<List<TrackChoice>>(emptyList()) }
-    var quality by remember { mutableStateOf("") }
-    var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
-    var currentAudio by remember { mutableIntStateOf(0) }
-    var currentSubs by remember { mutableIntStateOf(-1) }
 
-    val resumeAt = remember(shareId, smbPath) { repo.resumePosition(shareId, smbPath) }
+    val queueGeneration = remember(queue) { queue?.generation ?: 0 }
+    val resumeAt = remember(shareId, smbPath) { if (queue == null) repo.resumePosition(shareId, smbPath) else 0L }
     var startChoice by remember(shareId, smbPath) { mutableStateOf(shareId != null && resumeAt > 0 && state.fileBehavior == FileBehavior.ASK) }
 
     var neighbors by remember(share, smbPath) { mutableStateOf<Pair<String?, String?>>(null to null) }
     LaunchedEffect(share, smbPath) {
-        if (share == null || smbPath == null) return@LaunchedEffect
+        if (queue != null || share == null || smbPath == null) return@LaunchedEffect
         val dir = smbPath.substringBeforeLast('/', "")
-        val items = SmbClient.cached(share, dir) ?: runCatching { SmbClient.list(share, dir) }.getOrNull()
+        val items = repo.media.cached(share, dir) ?: runCatching { repo.media.list(share, dir) }.getOrNull()
             ?: return@LaunchedEffect
         val current = items.firstOrNull { it.path == smbPath } ?: return@LaunchedEffect
         val files = items.orderedBy(state.smbOrder).filter { it.isPlayable && it.isVideo == current.isVideo }
@@ -173,53 +226,23 @@ fun PlayerScreen(
             else -> settings.bufferSec
         }
     }
-    val buffer = bufferSec * 1000
     val iptvLoad = remember {
         if (isTv) {
             val runtime = Runtime.getRuntime()
             iptvLoadControl(bufferSec, iptvMemoryBudget(runtime.maxMemory(), runtime.totalMemory() - runtime.freeMemory()))
         } else null
     }
+    val format = remember(channelId, smbPath, networkMedia) {
+        if (channelId == null) legacyFormat(smbPath, networkMedia) else null
+    }
+    val legacy = remember { if (format != null) LegacyPlayer(context, !startChoice, format) else null }
     val exo = remember {
-        // IPTV uses the shared measured bandwidth estimate across channel switches.
-        // Размер экрана поток не ограничивает: ТВ с 4K-панелью сообщает Android режим 1920×1080.
-        val selector = DefaultTrackSelector(
-            context,
-            AdaptiveTrackSelection.Factory(
-                2_000,
-                AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
-                AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
-                AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION,
-            ),
-        ).apply {
-            val params = buildUponParameters().clearViewportSizeConstraints()
-            if (state.preferredAudio.isNotBlank()) params.setPreferredAudioLanguage(state.preferredAudio)
-            setParameters(params)
-        }
-        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
-            .setTrackSelector(selector)
-            .setBandwidthMeter(
-                if (isTv) DefaultBandwidthMeter.getSingletonInstance(context)
-                else DefaultBandwidthMeter.Builder(context).setInitialBitrateEstimate(100_000_000L).build(),
-            )
-            .setLoadControl(
-                iptvLoad ?: DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(
-                        if (networkMedia != null) 5_000 else DefaultLoadControl.DEFAULT_MIN_BUFFER_MS.coerceAtLeast(buffer),
-                        if (networkMedia != null) 12_000 else DefaultLoadControl.DEFAULT_MAX_BUFFER_MS.coerceAtLeast(buffer * 2),
-                        if (rtsp) 500 else buffer,
-                        if (rtsp) 1_000 else buffer,
-                    )
-                    .apply { if (networkMedia != null) setTargetBufferBytes(8 * 1024 * 1024) }
-                    .build(),
-            )
-            .build().apply {
-                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                playWhenReady = !startChoice
-            }
+        if (legacy != null) return@remember null
+        createPlayer(context, state.preferredAudio, iptvLoad, networkMedia != null, rtsp, bufferSec * 1000, startChoice)
     }
 
-    DisposableEffect(exo, isTv) {
+    val playback = remember { legacy ?: Media3Playback(checkNotNull(exo)) }
+    if (exo != null) DisposableEffect(exo, isTv) {
         val guard = if (isTv) PausedLiveWindow(exo) else null
         if (guard != null) exo.addListener(guard)
         onDispose { if (guard != null) exo.removeListener(guard) }
@@ -228,25 +251,25 @@ fun PlayerScreen(
     var fileSession by remember(exo) { mutableLongStateOf(0L) }
     val credits = remember(exo, shareId, smbPath) {
         if (shareId != null && smbPath != null && smbPath.substringAfterLast('.', "").lowercase() in SmbItem.VIDEO_EXT) {
-            CreditsSkip { repo.markWatched(shareId, smbPath) }
+            CreditsSkip(state.watchedThreshold()) { repo.markWatched(shareId, smbPath) }
         } else null
     }
     fun savePosition() {
         // Pause, Back and disposal must not restore a resume point after skipping credits.
         if (credits?.completed == true) return
         if (isTv || startChoice || share == null || smbPath == null || fileSession == 0L) return
-        if (exo.playbackState == Player.STATE_ENDED) repo.markWatched(shareId, smbPath)
+        if (playback.ended) repo.markWatched(shareId, smbPath)
         else {
-            val position = exo.currentPosition
+            val position = playback.currentPosition
             val card = repo.saveResume(share.id, smbPath, position, fileSession)
-            if (card != null && exo.videoFormat != null) capture.save(card)
+            if (card != null && playback.hasVideo) capture.save(card)
         }
     }
 
     fun exitPlayback() {
         // Freeze the frame before navigation detaches the video surface.
         if (share != null && !startChoice) {
-            exo.pause()
+            playback.pause()
             savePosition()
         }
         onExit()
@@ -258,13 +281,16 @@ fun PlayerScreen(
     fun stopLivePlayback() {
         if (stoppedForStandby) return
         stoppedForStandby = true
-        exo.pause()
-        exo.stop()
+        playback.pause()
+        playback.stop()
         onExit()
     }
 
     if (stopInBackground) {
-        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stopLivePlayback() }
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+            // A paused session must survive the system dream. SCREEN_OFF still stops live streams.
+            if (ambient?.sleeping != true) stopLivePlayback()
+        }
         val onScreenOff by rememberUpdatedState(::stopLivePlayback)
         DisposableEffect(context, exo) {
             val receiver = object : BroadcastReceiver() {
@@ -280,12 +306,19 @@ fun PlayerScreen(
     }
 
     var extendedStart by remember(exo) { mutableStateOf(false) }
+    fun smbUrl(path: String): String {
+        val server = checkNotNull(share)
+        return proxy.urlFor(path, { repo.media.length(server, path) }) { offset ->
+            repo.media.stream(server, path, offset)
+        }
+    }
+
     fun playCurrent(conservativeStart: Boolean = false) {
         if (stoppedForStandby) return
         val url = when {
             channel != null -> channel.url
             networkMedia != null -> networkMedia.url
-            share != null && smbPath != null -> proxy.urlFor(smbPath, { SmbClient.file(share, smbPath).length() }) { start -> SmbClient.stream(share, smbPath, start) }
+            share != null && smbPath != null -> smbUrl(smbPath)
             else -> null
         }
         if (url.isNullOrBlank()) {
@@ -297,6 +330,21 @@ fun PlayerScreen(
         if (networkMedia != null) started = false
         reconnects = 0
         attempt++
+        if (legacy != null) {
+            val from = if (attempt == 1 && state.fileBehavior == FileBehavior.RESUME) resumeAt else 0L
+            scope.launch {
+                try {
+                    val resolved = if (format == "ram") resolveRam(smbPath, url, ::smbUrl) else url
+                    if (!stoppedForStandby) legacy.open(Uri.parse(resolved), from, state.preferredAudio, bufferSec)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    error = appText(R.string.could_not_start_playback)
+                }
+            }
+            return
+        }
+        checkNotNull(exo)
         val http: androidx.media3.datasource.DataSource.Factory =
             if (share != null) net.yukh.twinbox.net.LenientHttpDataSource.Factory(UA)
             else DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true)
@@ -333,13 +381,47 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         currentSubs = -1
-        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        if (exo != null) {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        }
         playCurrent()
     }
 
-    DisposableEffect(exo) {
+    fun finishFile() {
+        savePosition()
+        if (queue != null) {
+            if (!queue.advance(queueGeneration, 1)) onExit()
+            return
+        }
+        val next = neighbors.second
+        if (repo.state.value.autoNext && next != null) onNext(next) else onExit()
+    }
+
+    if (legacy != null) DisposableEffect(legacy) {
+        legacy.listen(
+            onStarted = {
+                started = true
+                if (share != null) fileSession = repo.beginFilePlayback()
+            },
+            onPlayingChanged = {
+                playing = it
+                if (!it) savePosition()
+            },
+            onTracks = { choices, audio, subs, details ->
+                tracks = choices
+                currentAudio = audio
+                currentSubs = subs
+                quality = details
+            },
+            onEnded = ::finishFile,
+            onError = { if (!stoppedForStandby) error = appText(R.string.could_not_start_playback) },
+        )
+        onDispose { legacy.native.setEventListener(null) }
+    }
+
+    if (exo != null) DisposableEffect(exo) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 // A failed open or a cancelled resume dialog is not a new viewing session.
@@ -391,11 +473,9 @@ fun PlayerScreen(
                     started = true
                     reconnects = 0
                 }
-                if (state == Player.STATE_READY && startChoice) exo.pause()
+                if (state == Player.STATE_READY && startChoice) playback.pause()
                 if (state == Player.STATE_ENDED && !isTv) {
-                    savePosition()
-                    val next = neighbors.second
-                    if (repo.state.value.autoNext && next != null) onNext(next) else onExit()
+                    finishFile()
                 }
             }
             override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
@@ -440,17 +520,13 @@ fun PlayerScreen(
 
     LaunchedEffect(exo) {
         while (true) {
-            positionMs = exo.currentPosition.coerceAtLeast(0)
-            durationMs = if (networkMedia != null && !exo.isCurrentMediaItemSeekable) C.TIME_UNSET else exo.duration
+            positionMs = playback.currentPosition.coerceAtLeast(0)
+            durationMs = if ((networkMedia != null || legacy != null) && !playback.canSeek) C.TIME_UNSET else playback.duration
             delay(500)
         }
     }
 
-    var rootFocused by remember { mutableStateOf(false) }
-    var barFocused by remember { mutableStateOf(false) }
-    var timerOpen by remember { mutableStateOf(false) }
-    var scaleOpen by remember { mutableStateOf(false) }
-    val playerOptionsOpen = timerOpen || scaleOpen
+    val playerOptionsOpen = timerOpen || scaleOpen || queueOpen
     var deadline by remember { mutableLongStateOf(repo.sleepDeadlineMs.takeIf { it > SystemClock.elapsedRealtime() } ?: 0L) }
     LaunchedEffect(deadline) {
         if (deadline == 0L) return@LaunchedEffect
@@ -461,17 +537,11 @@ fun PlayerScreen(
             stopLivePlayback()
         }
     }
-    var keyTick by remember { mutableIntStateOf(0) }
-    var backEaten by remember { mutableStateOf(false) }
-    var okHeld by remember { mutableStateOf(false) }
-    val focusRoot = remember { FocusRequester() }
-    val retryFocus = remember { FocusRequester() }
-    val timerFocus = remember { FocusRequester() }
-    var returnControl by remember { mutableStateOf<FocusRequester?>(null) }
-    val viewModeFocus = remember { FocusRequester() }
-    val playFocus = remember { FocusRequester() }
+    val smbRemote = !phone && shareId != null && smbPath != null
+    var focusPlayOnOpen by remember(shareId, smbPath) { mutableStateOf(false) }
 
     fun dismissControls() {
+        focusPlayOnOpen = false
         if (barFocused) runCatching { focusRoot.requestFocus() }
         barFocused = false
         overlay = PlayerOverlay.HIDDEN
@@ -488,7 +558,12 @@ fun PlayerScreen(
     }
 
     fun closeViewModes() {
-        if (!phone) returnControl = if (timerOpen) timerFocus else viewModeFocus
+        if (!phone) returnControl = when {
+            queueOpen -> queueFocus
+            timerOpen -> timerFocus
+            else -> viewModeFocus
+        }
+        queueOpen = false
         timerOpen = false
         scaleOpen = false
         barFocused = false
@@ -496,7 +571,15 @@ fun PlayerScreen(
     }
 
     val controlsVisible = osd && !listOpen && !startChoice && !playerOptionsOpen && error.isBlank()
+    // The button is composed only after the hidden menu (or seek bar) opens.
+    if (focusPlayOnOpen) {
+        LaunchedEffect(controlsVisible) {
+            if (controlsVisible) playFocus.requestWhenReady()
+            focusPlayOnOpen = false
+        }
+    }
     val timeout = overlay.timeoutMillis(state.osdSeconds, barFocused, controlsVisible)
+        .takeIf { foreground && ambient?.restoring != true }
     LaunchedEffect(channelId, shareId, smbPath, networkMedia, overlay, timeout, keyTick) {
         if (timeout != null) {
             delay(timeout)
@@ -518,7 +601,7 @@ fun PlayerScreen(
     DisposableEffect(Unit) {
         onDispose {
             runCatching { savePosition() }
-            exo.release()
+            playback.release()
         }
     }
 
@@ -543,18 +626,18 @@ fun PlayerScreen(
         if (attempt == 0 || stoppedForStandby) return@LaunchedEffect
         if (networkMedia != null) {
             delay(20_000L)
-            if (!stoppedForStandby && !started && exo.playWhenReady && error.isBlank()) {
-                exo.stop()
+            if (!stoppedForStandby && !started && playback.playWhenReady && error.isBlank()) {
+                playback.stop()
                 error = appText(R.string.could_not_start_playback)
             }
             return@LaunchedEffect
         }
-        if (!isTv || !playing) return@LaunchedEffect
+        if (exo == null || !isTv || !playing) return@LaunchedEffect
         // A slow high-resolution stream can still be building its initial reserve.
         var previousMs = 0L
         repeat(4) {
             delay(20_000L)
-            if (started || stoppedForStandby || !exo.playWhenReady || error.isNotBlank()) return@LaunchedEffect
+            if (started || stoppedForStandby || !playback.playWhenReady || error.isNotBlank()) return@LaunchedEffect
             val currentMs = exo.totalBufferedDuration
             if (currentMs <= previousMs) {
                 unavailable = true
@@ -567,7 +650,7 @@ fun PlayerScreen(
 
     LaunchedEffect(unavailable, listOpen, stoppedForStandby) {
         if (!unavailable || listOpen || stoppedForStandby) return@LaunchedEffect
-        exo.stop()
+        playback.stop()
         val next = neighbour(repo.zapDirection)
         if (next == null || next == channel || skipChain >= minOf(10, order.size - 1)) {
             unavailable = false
@@ -587,24 +670,25 @@ fun PlayerScreen(
     fun switchFile(path: String, forward: Boolean) {
         if (switchingFile || startChoice) return
         switchingFile = true
-        if (forward && fileSession != 0L) credits?.onNext(exo.currentPosition, exo.duration)
+        if (forward && fileSession != 0L) credits?.onNext(playback.currentPosition, playback.duration)
         pendingSkip = null
-        exo.pause()
+        playback.pause()
         savePosition()
-        onNext(path)
+        if (queue == null) onNext(path)
+        else if (!queue.advance(queueGeneration, if (forward) 1 else -1)) onExit()
     }
 
     fun step(direction: Int, large: Boolean = false) {
-        if (isTv || startChoice || error.isNotBlank() || (networkMedia != null && !exo.isCurrentMediaItemSeekable)) return
-        val series = pendingSkip ?: SkipSteps(exo.currentPosition, large = large)
-        pendingSkip = series.press(direction, large, exo.duration).takeUnless { it.count == 0 }
+        if (isTv || startChoice || error.isNotBlank() || ((networkMedia != null || legacy != null) && !playback.canSeek)) return
+        val series = pendingSkip ?: SkipSteps(playback.currentPosition, large = large)
+        pendingSkip = series.press(direction, large, playback.duration).takeUnless { it.count == 0 }
         if (!barFocused && overlay != PlayerOverlay.PINNED_INFO) overlay = PlayerOverlay.SEEK
         keyTick++
     }
 
-    fun seekFile(fromMs: Long, targetMs: Long) {
-        if (fileSession != 0L) credits?.onSeek(fromMs, targetMs, exo.duration)
-        exo.seekTo(targetMs)
+    fun seekFile(fromMs: Long, targetMs: Long, fast: Boolean = true) {
+        if (fileSession != 0L) credits?.onSeek(fromMs, targetMs, playback.duration)
+        playback.seekTo(targetMs, fast = fast)
     }
 
     LaunchedEffect(exo, pendingSkip, error) {
@@ -612,14 +696,20 @@ fun PlayerScreen(
         if (error.isBlank()) {
             delay(SkipSteps.DELAY_MS)
             if (pendingSkip != series) return@LaunchedEffect
-            val target = series.target(exo.duration)
-            seekFile(series.startPosition, target)
+            val target = series.target(playback.duration)
+            // Use the requested timestamp for five-minute jumps, even in sparsely indexed files.
+            seekFile(series.startPosition, target, fast = !series.large)
             positionMs = target
         }
         pendingSkip = null
     }
 
     fun pickTrack(t: TrackChoice?) {
+        if (legacy != null) {
+            legacy.pick(t)
+            return
+        }
+        checkNotNull(exo)
         if (t == null) {
             exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -633,21 +723,22 @@ fun PlayerScreen(
     }
 
     fun pausePlayback() {
-        exo.pause()
+        playback.pause()
         // The RTSP loader keeps receiving RTP after a local pause.
-        if (rtsp) exo.stop()
+        if (rtsp) playback.stop()
     }
 
     fun resumePlayback() {
-        if (rtsp && exo.playbackState == Player.STATE_IDLE) playCurrent()
-        exo.play()
+        initiated = true
+        if (rtsp && exo?.playbackState == Player.STATE_IDLE) playCurrent()
+        playback.play()
     }
 
     fun togglePlay() {
-        if (exo.playWhenReady) {
+        if (playback.playWhenReady) {
             pausePlayback()
         } else {
-            if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0)
+            if (playback.ended) playback.seekTo(0)
             resumePlayback()
         }
         showControls()
@@ -675,12 +766,14 @@ fun PlayerScreen(
         }
     }
 
+    val awake = keepPresentationAwake(foreground, phone || initiated,
+        playing && !startChoice && !stoppedForStandby && error.isEmpty() && !playback.ended)
     PlayerViewport(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(focusRoot)
-            .onFocusChanged { rootFocused = it.isFocused }
+            .wakeFocus().onFocusChanged { rootFocused = it.isFocused }
             .onPreviewKeyEvent { e ->
                 // Compose тратит BACK на увод фокуса с кнопки меню, и BackHandler его не видит.
                 if (e.key == Key.Back && (barFocused || backEaten || playerOptionsOpen)) {
@@ -716,9 +809,20 @@ fun PlayerScreen(
                     return@onPreviewKeyEvent true
                 }
                 if (!rootFocused) return@onPreviewKeyEvent false
-                // OK — по отпусканию: иначе KeyUp достаётся кнопке открывшегося меню и сразу её нажимает.
                 if (ok) {
-                    if (isTv && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount > 0) {
+                    if (smbRemote && !startChoice && error.isBlank() && !listOpen) {
+                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                            // Consume this press through KeyUp, even if focus moves to the button.
+                            okHeld = true
+                            if (focusPlayOnOpen) {
+                                // A second OK can arrive before Compose attaches the button.
+                                togglePlay()
+                            } else {
+                                showControls()
+                                focusPlayOnOpen = true
+                            }
+                        }
+                    } else if (isTv && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount > 0) {
                         okHeld = true
                         listOpen = true
                     } else if (e.type == KeyEventType.KeyUp) {
@@ -766,7 +870,8 @@ fun PlayerScreen(
             }
             .focusable(),
     ) {
-        VideoSurface(exo, playing, videoSize, state.videoViewMode, state.subtitlePercent, state.subtitleColor, capture, iptv = isTv)
+        if (legacy != null) LegacySurface(legacy, awake, state.videoViewMode, capture)
+        else VideoSurface(checkNotNull(exo), awake, videoSize, state.videoViewMode, state.subtitlePercent, state.subtitleColor, capture, iptv = isTv)
         // Жесты по видео (под OSD): тап — показать/скрыть, двойной — выход.
         // На телефоне в эфире: долгий тап — список, горизонтальный свайп — канал±.
         Box(
@@ -837,22 +942,22 @@ fun PlayerScreen(
                 durationMs = durationMs,
                 onResume = {
                     startChoice = false
-                    exo.seekTo(resumeAt)
-                    exo.play()
+                    playback.seekTo(resumeAt)
+                    playback.play()
                     overlay = PlayerOverlay.STARTUP
                 },
                 onRestart = {
                     startChoice = false
                     repo.clearResume(shareId, smbPath)
-                    exo.seekTo(0)
-                    exo.play()
+                    playback.seekTo(0)
+                    playback.play()
                     overlay = PlayerOverlay.STARTUP
                 },
             )
         }
 
         if (controlsVisible) {
-            val displayedQuality = if (state.showStreamInfo && !stoppedForStandby && (phone || !isTv || playing)) {
+            val displayedQuality = if (exo != null && state.showStreamInfo && !stoppedForStandby && (phone || !isTv || playing)) {
                 var details by remember(exo) { mutableStateOf(streamDetails(exo)) }
                 LaunchedEffect(exo) {
                     while (true) {
@@ -865,8 +970,8 @@ fun PlayerScreen(
             val shownPosition = pendingSkip?.target(durationMs) ?: positionMs
             val program = channel?.let { epg.now(net.yukh.twinbox.iptv.M3u.epgKeys(it)) }
             val epgLine = program?.let { "${it.start.hhmm()}–${it.stop.hhmm()}  ${it.title}" }.orEmpty()
-            val previousFile = neighbors.first?.let { path -> { switchFile(path, forward = false) } }
-            val nextFile = neighbors.second?.let { path -> { switchFile(path, forward = true) } }
+            val previousFile = (if (queue != null) queue.peek(-1) else neighbors.first)?.let { path -> { switchFile(path, forward = false) } }
+            val nextFile = (if (queue != null) queue.peek(1) else neighbors.second)?.let { path -> { switchFile(path, forward = true) } }
             if (phone) {
                 PhonePlayerChrome(
                     title = when {
@@ -889,10 +994,10 @@ fun PlayerScreen(
                     onBack = {
                         exitPlayback()
                     },
-                    onDismiss = { dismissControls() },
                     onPlayPause = ::togglePlay,
                     onPreviousFile = previousFile,
                     onNextFile = nextFile,
+                    onQueue = queue?.let { { queueOpen = true } },
                     onRewind = { step(-1) },
                     onForward = { step(1) },
                     onStop = {
@@ -900,7 +1005,7 @@ fun PlayerScreen(
                     },
                     onSeek = { ms ->
                         pendingSkip = null
-                        seekFile(exo.currentPosition, ms)
+                        seekFile(playback.currentPosition, ms)
                         showControls()
                     },
                     onLastChannel = previousChannel?.let { previous -> { onSwitchChannel(previous) } },
@@ -941,10 +1046,12 @@ fun PlayerScreen(
                         currentAudio = currentAudio,
                         currentSubs = currentSubs,
                         playFocus = playFocus,
+                        queueFocus = queueFocus,
                         timerFocus = timerFocus,
                         viewModeFocus = viewModeFocus,
                         onPreviousFile = previousFile,
                         onNextFile = nextFile,
+                        onQueue = queue?.let { { queueOpen = true } },
                         onRewind = { step(-1) },
                         onPlayPause = ::togglePlay,
                         onStop = ::exitPlayback,
@@ -958,12 +1065,12 @@ fun PlayerScreen(
             }
         }
 
-        if (isTv && playing && iptvLoad != null && !stoppedForStandby && !unavailable &&
+        if (exo != null && isTv && playing && iptvLoad != null && !stoppedForStandby && !unavailable &&
             !listOpen && !playerOptionsOpen && error.isBlank()) {
             LiveBufferIndicator(exo, iptvLoad, started, bufferSec, phone)
         }
 
-        if (isTv && !playing && !stoppedForStandby && !unavailable && !listOpen &&
+        if (exo != null && isTv && !playing && !stoppedForStandby && !unavailable && !listOpen &&
             !playerOptionsOpen && error.isBlank()) {
             LivePauseIndicator(exo, phone)
         }
@@ -984,6 +1091,7 @@ fun PlayerScreen(
         val optionsActions: @Composable () -> Unit = {
             if (phone) PlayerOptionsBack(::closeViewModes)
         }
+        if (queueOpen && queue != null) QueueDialog(queue, ::closeViewModes)
         if (timerOpen) {
             Box(Modifier.fillMaxSize().tvSafeAreaPadding()) {
                 val remaining = ((deadline - SystemClock.elapsedRealtime() + 59_999) / 60_000).coerceAtLeast(0)
@@ -1025,7 +1133,7 @@ data class TrackChoice(
     /** короткая подпись для кнопки: «ru», «eng», «выкл» */
     val short: String,
     val type: Int,
-    val group: androidx.media3.common.TrackGroup,
+    val group: androidx.media3.common.TrackGroup?,
     val index: Int,
 )
 
@@ -1034,7 +1142,7 @@ private fun applyTrack(exo: ExoPlayer, choice: TrackChoice) {
         .buildUpon()
         .setTrackTypeDisabled(choice.type, false)
         .setOverrideForType(
-            androidx.media3.common.TrackSelectionOverride(choice.group, listOf(choice.index)),
+            androidx.media3.common.TrackSelectionOverride(checkNotNull(choice.group), listOf(choice.index)),
         )
         .build()
 }
@@ -1200,4 +1308,53 @@ private fun BoxScope.LiveControls(
             TrackSwitchBar(tracks, currentAudio, currentSubs, null, pickTrack, subtitles = false)
         }
     }
+}
+
+
+private fun createPlayer(
+    context: android.content.Context,
+    preferredAudio: String,
+    iptvLoad: IptvStartup?,
+    network: Boolean,
+    rtsp: Boolean,
+    buffer: Int,
+    startChoice: Boolean,
+): ExoPlayer {
+    val isTv = iptvLoad != null
+    // IPTV uses the shared measured bandwidth estimate across channel switches.
+    // Размер экрана поток не ограничивает: ТВ с 4K-панелью сообщает Android режим 1920×1080.
+    val selector = DefaultTrackSelector(
+        context,
+        AdaptiveTrackSelection.Factory(
+            2_000,
+            AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
+            AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
+            AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION,
+        ),
+    ).apply {
+        val params = buildUponParameters().clearViewportSizeConstraints()
+        if (preferredAudio.isNotBlank()) params.setPreferredAudioLanguage(preferredAudio)
+        setParameters(params)
+    }
+    return ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        .setTrackSelector(selector)
+        .setBandwidthMeter(
+            if (isTv) DefaultBandwidthMeter.getSingletonInstance(context)
+            else DefaultBandwidthMeter.Builder(context).setInitialBitrateEstimate(100_000_000L).build(),
+        )
+        .setLoadControl(
+            iptvLoad ?: DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    if (network) 5_000 else DefaultLoadControl.DEFAULT_MIN_BUFFER_MS.coerceAtLeast(buffer),
+                    if (network) 12_000 else DefaultLoadControl.DEFAULT_MAX_BUFFER_MS.coerceAtLeast(buffer * 2),
+                    if (rtsp) 500 else buffer,
+                    if (rtsp) 1_000 else buffer,
+                )
+                .apply { if (network) setTargetBufferBytes(8 * 1024 * 1024) }
+                .build(),
+        )
+        .build().apply {
+            videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+            playWhenReady = !startChoice
+        }
 }

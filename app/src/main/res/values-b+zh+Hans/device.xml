@@ -1,0 +1,17 @@
+<resources>
+    <string name="device_media">本机</string>
+    <string name="device_sources">相册和文件夹</string>
+    <string name="device_gallery">相册</string>
+    <string name="device_add">从相册中选择</string>
+    <string name="device_add_hint">选择要添加到 Twinbox 的照片和视频。</string>
+    <string name="device_folder">选择文件夹</string>
+    <string name="device_folder_hint">直接打开文件，包括未在相册中显示的文件。</string>
+    <string name="device_error">无法打开所选内容。请检查访问权限，然后重新选择文件或文件夹。</string>
+    <string name="device_missing">此设备没有系统文件选择器。</string>
+    <string name="device_remove">移除</string>
+    <string name="device_keep_original">从 Twinbox 移除？原文件将保留在设备上。</string>
+    <string name="device_and_network">媒体来源</string>
+    <string name="device_files">选择单个或多个文件</string>
+    <string name="device_cloud">云端照片</string>
+    <string name="device_cloud_hint">如果系统设置中提供 Google 相册，请将其选为云端来源。然后返回此处，从图库选择照片或视频。</string>
+</resources>

@@ -6,7 +6,6 @@ import net.yukh.twinbox.ui.common.buttonSurface
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.StarBorder
@@ -78,7 +78,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -122,10 +121,10 @@ fun PhonePlayerChrome(
     currentAudio: Int = 0,
     currentSubs: Int = 0,
     onBack: () -> Unit,
-    onDismiss: () -> Unit = {},
     onPlayPause: () -> Unit = {},
     onPreviousFile: (() -> Unit)?,
     onNextFile: (() -> Unit)?,
+    onQueue: (() -> Unit)? = null,
     onRewind: () -> Unit = {},
     onForward: () -> Unit = {},
     onStop: () -> Unit = {},
@@ -156,14 +155,8 @@ fun PhonePlayerChrome(
         val actionGap = if (availableWidth >= 480.dp) 16.dp else 8.dp
         val target = if (availableWidth >= 480.dp) 52.dp else 48.dp
         val headerTextHeight = availableHeight * 0.30f
-        // Пустое место по центру — как в Kodi: тап скрывает OSD, кнопки сверху/снизу ловят клики сами.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = { onDismiss() })
-                },
-        )
+        // Keep the empty center transparent to the video gesture handler.
+        // Only actual controls should intercept touches while the panel is visible.
         Column(
             Modifier
                 .fillMaxWidth()
@@ -218,6 +211,7 @@ fun PhonePlayerChrome(
                             modifier = Modifier.size(26.dp),
                         )
                     }
+                    if (onQueue != null) PhoneIconButton(Icons.AutoMirrored.Filled.PlaylistPlay, appText(R.string.video_queue), onQueue, target)
                     PhoneIconButton(Icons.Filled.Bedtime, appText(R.string.sleep_timer), onTimer, target)
                     PhoneIconButton(Icons.Filled.Settings, appText(R.string.video_view_mode), onViewMode, target)
                 }
@@ -408,9 +402,11 @@ fun FileControls(
     currentSubs: Int,
     playFocus: FocusRequester,
     timerFocus: FocusRequester,
+    queueFocus: FocusRequester? = null,
     viewModeFocus: FocusRequester,
     onPreviousFile: (() -> Unit)?,
     onNextFile: (() -> Unit)?,
+    onQueue: (() -> Unit)? = null,
     onRewind: () -> Unit,
     onPlayPause: () -> Unit,
     onStop: () -> Unit,
@@ -453,6 +449,7 @@ fun FileControls(
             ControlButton(Icons.Filled.Stop, appText(R.string.stop), onStop)
             ControlButton(Icons.Filled.FastForward, appText(R.string.forward), onForward)
             if (onNextFile != null) ControlButton(Icons.Filled.SkipNext, appText(R.string.next), onNextFile)
+            if (onQueue != null) ControlButton(Icons.AutoMirrored.Filled.PlaylistPlay, appText(R.string.video_queue), onQueue, queueFocus)
             ControlButton(Icons.Filled.Bedtime, appText(R.string.sleep_timer), onTimer, timerFocus)
             ControlButton(Icons.Filled.AspectRatio, appText(R.string.video_view_mode), onViewMode, viewModeFocus)
             val audio = tracks.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }

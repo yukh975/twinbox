@@ -99,7 +99,7 @@ fun FocusRow(
             .clip(shape)
             .background(if (focused) FocusBg else background)
             .border(2.dp, if (focused) Accent else Color.Transparent, shape)
-            .then(activate)
+            .wakeFocus().then(activate)
             .padding(padding),
         verticalAlignment = Alignment.CenterVertically,
     ) { content(focused) }

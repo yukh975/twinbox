@@ -146,7 +146,7 @@ fun ChannelListScreen(
     }
 
     val channelFocus = remember { FocusRequester() }
-    val groupFocus = remember { FocusRequester() }
+    val groupFocus = remember(groups.size) { List(groups.size) { FocusRequester() } }
     val searchFocus = remember { FocusRequester() }
     val headerFocus = remember { FocusRequester() }
     val listState = rememberSaveable(current, searching, saver = LazyListState.Saver) { LazyListState() }
@@ -161,14 +161,18 @@ fun ChannelListScreen(
         channelFocus.requestWhenReady()
     }
 
-    suspend fun focusGroups() {
-        if (searching) {
-            searchFocus.requestWhenReady()
-            return
+    // Compose can only find visible rows by geometry. Scroll the requested category
+    // into composition first, then let its usual onFocused handler select it.
+    suspend fun focusGroupAt(index: Int) {
+        if (index == 0 || groupState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+            groupState.scrollToItem(index)
         }
-        val index = groups.indexOf(current).coerceAtLeast(0)
-        if (groupState.layoutInfo.visibleItemsInfo.none { it.index == index }) groupState.scrollToItem(index)
-        groupFocus.requestWhenReady()
+        groupFocus[index].requestWhenReady()
+    }
+
+    suspend fun focusGroups() {
+        if (searching) searchFocus.requestWhenReady()
+        else focusGroupAt(groups.indexOf(current).coerceAtLeast(0))
     }
 
     // Иначе requestFocus успевает попасть в строку, которой requester принадлежал до перекомпоновки.
@@ -305,15 +309,7 @@ fun ChannelListScreen(
                         if (e.type != KeyEventType.KeyDown || channels.isEmpty()) return@onPreviewKeyEvent false
                         when (e.key) {
                             Key.DirectionDown -> runCatching { searchFocus.requestFocus() }
-                            Key.DirectionUp -> {
-                                query = ""
-                                group = groups.last()
-                                focusId = null
-                                scope.launch {
-                                    afterRecompose()
-                                    focusGroups()
-                                }
-                            }
+                            Key.DirectionUp -> scope.launch { focusGroupAt(groups.lastIndex) }
                             else -> return@onPreviewKeyEvent false
                         }
                         true
@@ -384,8 +380,12 @@ fun ChannelListScreen(
                         },
                         appText(R.string.search_channels),
                         modifier = Modifier.onPreviewKeyEvent { e ->
-                            if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionUp) return@onPreviewKeyEvent false
-                            runCatching { headerFocus.requestFocus() }
+                            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (e.key) {
+                                Key.DirectionUp -> runCatching { headerFocus.requestFocus() }
+                                Key.DirectionDown -> scope.launch { focusGroupAt(0) }
+                                else -> return@onPreviewKeyEvent false
+                            }
                             true
                         },
                         placeholder = appText(R.string.name),
@@ -404,7 +404,7 @@ fun ChannelListScreen(
                         state = groupState,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        items(groups) { g ->
+                        itemsIndexed(groups) { index, g ->
                             val count = when (g) {
                                 ALL_CHANNELS, FAVORITE_CHANNELS, RECENT_CHANNELS ->
                                     channelsInGroup(channels, g, state.favoriteChannels, state.recentChannels).size
@@ -412,7 +412,7 @@ fun ChannelListScreen(
                             }
                             GroupRow(
                                 channelGroupLabel(g), count, g == current && !searching,
-                                focusRequester = if (g == current) groupFocus else null,
+                                focusRequester = groupFocus[index],
                                 onFocused = {
                                     if (g != current || searching) {
                                         selectGroup(g)

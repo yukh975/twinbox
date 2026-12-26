@@ -4,6 +4,20 @@
 
 [README](README.md)
 
+## 26.12.26.137 — Photos, folder playback and TV navigation
+
+- Browse SMB photos in a grid or list, zoom, rotate and create albums. Slideshows support music, transitions, a timer and photo frame mode. Reset individual settings sections. In SMB video, press OK twice to pause. Added built-in playback for AVI, RM, RAM, WMV and MPG/MPEG.
+- Open photos and videos from your gallery or choose a folder on your device, even if its files are missing from the gallery. Use the same photo viewer, slideshows and video controls as for SMB. Removing a selection from Twinbox keeps the original files.
+- Long-press a folder to start a slideshow with subfolders. Choose sequential or random order at startup or during playback without losing the current photo. Fixed stale thumbnails and navigation after deleting a folder. SMB, favorites and device folders now remember where you navigated back to, including the root.
+- Long-press a folder and choose Play all to watch its videos, optionally including subfolders. Switch order or repeat during playback. These video options apply only to the current session. Slideshows also support changing repeat while paused. Switching order keeps track of videos and photos already shown. Favorites and direct access now remember their folders independently.
+- Home and Settings now use matching cards with clearer labels and better remote navigation. Going back restores the selected card and scroll position. Settings are grouped into six sections. In Video player, choose when skipping ahead or opening the next file marks a video as watched. The default is one minute before the end. WMV and ASF playback starts faster.
+- On TV, pressing Down from channel search now takes you to All channels, even after scrolling to the last category. Pressing Up from Refresh returns to the last category. When playing files, each press of Up or Down in a sequence adds five minutes to the seek in that direction. Left and Right are unchanged.
+- On phones, double-tap the video to exit SMB or IPTV playback even when the controls are visible. Double-tap to close a photo or slideshow, including a zoomed photo or a paused slideshow. Pinch with two fingers to zoom.
+- On Android TV, pausing a slideshow now allows the system screensaver to start. Resuming the show keeps the screen awake. Twinbox restores focus and the text cursor after the screensaver. On supported phones, open On this device to select a cloud source such as Google Photos in Android settings. Improved playback of selected files with missing names or sizes.
+- On Android TV, open On this device → Google Photos. Scan the QR code with your phone, check that the codes match and choose photos and videos from your account. You can view them individually or start a slideshow. Access ends when you disconnect or the session expires. During testing, only accounts on the Google OAuth test list can sign in. On the bottom row of the home menu, press ↓ once to reach the first available row of shortcuts.
+- You can hide the current video with × without losing your playback position. The next unfinished video can still appear here. Press → to select × and ← to return to the card. From either control, ↓ selects the first card on the left in the next available row, even if you scrolled it earlier.
+- On Android TV, press ↑ from the Continue watching card or its × button to return to the main menu item you came from. This also works after visiting Favorites and returning to the card.
+
 ## 26.12.21.125 — Playback controls, seeking and skipping credits
 
 - Playback controls now use the timeout from Settings when you start playback, switch channels or open the controls manually. On TV, move focus to the bottom buttons to keep them visible. When playing files, Up and Down now seek by 5, 10, 15, 30 or 60 minutes with repeated presses. Left and Right still start at 10 seconds.

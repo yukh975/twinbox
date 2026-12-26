@@ -182,11 +182,11 @@
     <string name="play_the_next_file_in_the">播放文件夹中的下一个文件</string>
     <string name="playback_paused">播放已暂停</string>
     <string name="playback_position_saved">播放位置已保存</string>
-    <string name="player">播放器</string>
+    <string name="player">视频播放器</string>
     <string name="playlist">播放列表</string>
     <string name="playlist_url">播放列表地址</string>
     <string name="playlists_1_s_smb_servers_2">播放列表：%1$s，SMB 服务器：%2$s，收藏频道：%3$s。</string>
-    <string name="playlists_epg_smb">播放列表、节目指南和 SMB</string>
+    <string name="playlists_epg_smb">应用偏好设置</string>
     <string name="playlists_refreshed_guide_unavailable">播放列表已刷新，节目指南暂不可用。</string>
     <string name="press_again_to_delete">再按一次即可删除</string>
     <string name="press_ok_again_to_delete_the">再按一次确定键即可删除播放列表</string>
@@ -235,12 +235,12 @@
     <string name="share_not_found">找不到共享文件夹</string>
     <string name="share_not_found_on_the_server">在服务器上找不到共享文件夹</string>
     <string name="shares">" · 共享文件夹："</string>
-    <string name="shares_found">"找到的共享文件夹："</string>
+    <string name="shares_found">已连接。找到 %1$d 个共享文件夹</string>
     <string name="showing_saved_guide_1_s">正在显示已保存的节目指南 · %1$s</string>
     <string name="smb_1_s_2_s">smb://%1$s · %2$s</string>
-    <string name="smb_file_buffer">SMB 文件缓冲区</string>
+    <string name="smb_file_buffer">文件播放缓冲</string>
     <string name="smb_server_address_username_and_password">SMB：服务器地址、用户名和密码</string>
-    <string name="smb_shares">SMB 共享文件夹</string>
+    <string name="smb_shares">网络和文件</string>
     <string name="stop">停止</string>
     <string name="stopped_at_1_s_2_s">上次播放到 %1$s · %2$s</string>
     <string name="stream_interrupted_1_s">播放流已中断（%1$s）</string>
@@ -296,7 +296,7 @@
     <string name="video_view_fit_description">保持比例，显示完整画面。</string>
     <string name="video_view_stretch_description">分别调整宽度和高度以填满屏幕。</string>
     <string name="video_view_original_description">按原始大小显示，画面超出屏幕时缩小。</string>
-    <string name="shared_iptv_smb_setting">同时适用于 IPTV 和 SMB。</string>
+    <string name="shared_iptv_smb_setting">适用于 IPTV 和视频文件。</string>
     <string name="dlna_network_libraries">发现局域网中的媒体库</string>
     <string name="open_network_link">打开链接</string>
     <string name="invalid_stream_url">请输入有效的 HTTP、HTTPS 或 RTSP 地址。</string>
@@ -318,8 +318,9 @@
     <string name="previous_channel">返回上一频道</string>
     <string name="preferred_audio">首选音频语言</string>
     <string name="continue_watching">继续观看</string>
+    <string name="hide_resume_card">隐藏</string>
     <string name="stream_info">显示播放流信息</string>
-    <string name="smb_sort">SMB 排序</string>
+    <string name="smb_sort">文件排序</string>
     <string name="sort_name">名称（升序）</string>
     <string name="sort_date">修改时间（最新优先）</string>
     <string name="sort_size">大小（最大优先）</string>
@@ -328,14 +329,14 @@
     <string name="buffered_time">已缓冲 %1$.1f 秒</string>
     <string name="timer_minutes">%1$d 分钟</string>
     <string name="timer_left">剩余 %1$d 分钟</string>
-    <string name="folder_shelf">收藏的 SMB 文件夹</string>
+    <string name="folder_shelf">收藏的文件夹</string>
     <string name="storage_title">存储与历史记录</string>
     <string name="free_space">可用空间</string>
     <string name="logos_cache">频道图标</string>
     <string name="guide_cache">节目单缓存</string>
-    <string name="metadata_cache">SMB 文件信息</string>
+    <string name="metadata_cache">文件信息</string>
     <string name="clear_tv">清除最近观看的频道</string>
-    <string name="clear_smb">清除 SMB 播放进度及已观看标记</string>
+    <string name="clear_smb">清除文件播放位置和已观看标记</string>
     <string name="clear_again">再次按下以确认清除</string>
     <string name="clear_ok">已清除</string>
     <string name="storage_error">存储操作失败</string>
@@ -361,4 +362,8 @@
     <string name="file_behavior">再次打开文件时</string>
     <string name="ask_each_time">每次询问</string>
     <string name="resume_file">从上次的位置继续</string>
+    <string name="video_all">全部播放</string>
+    <string name="video_queue">播放队列</string>
+    <string name="video_order">播放顺序</string>
+    <string name="video_none">所选文件夹中没有视频。</string>
 </resources>

@@ -1,5 +1,6 @@
 package net.yukh.twinbox.ui.settings
 
+import net.yukh.twinbox.ui.common.AmbientDialogKeys
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -165,6 +166,7 @@ fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Uni
                 }
             },
             confirmButton = {
+                AmbientDialogKeys()
                 AutoFocus(closeFocus)
                 PillButton(
                     stringResource(R.string.project_link_close),

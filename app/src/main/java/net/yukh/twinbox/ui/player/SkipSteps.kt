@@ -14,15 +14,18 @@ internal data class SkipSteps(
 
     fun target(duration: Long): Long {
         val n = kotlin.math.abs(count)
-        val steps = if (large) largeSteps else normalSteps
-        val seconds = if (n < steps.size) steps[n] else steps.last() * (n - steps.lastIndex + 1L)
+        val seconds = when {
+            large -> n * VERTICAL_STEP_SECONDS
+            n < normalSteps.size -> normalSteps[n]
+            else -> normalSteps.last() * (n - normalSteps.lastIndex + 1L)
+        }
         val offset = if (count < 0) -seconds else seconds
         return (origin + offset * 1000L).coerceIn(0L, if (duration > 0) duration else Long.MAX_VALUE)
     }
 
     companion object {
         const val DELAY_MS = 750L
-        private val largeSteps = longArrayOf(0, 300, 600, 900, 1800, 3600)
+        private const val VERTICAL_STEP_SECONDS = 5L * 60
         private val normalSteps = longArrayOf(0, 10, 30, 60, 180, 300, 600, 1800)
     }
 }

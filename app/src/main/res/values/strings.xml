@@ -183,11 +183,11 @@
     <string name="play_the_next_file_in_the">Play the next file in the folder</string>
     <string name="playback_paused">Playback paused</string>
     <string name="playback_position_saved">Playback position saved</string>
-    <string name="player">Player</string>
+    <string name="player">Video player</string>
     <string name="playlist">Playlist</string>
     <string name="playlist_url">Playlist URL</string>
     <string name="playlists_1_s_smb_servers_2">Playlists: %1$s, SMB servers: %2$s, favorite channels: %3$s.</string>
-    <string name="playlists_epg_smb">Playlists, EPG, SMB</string>
+    <string name="playlists_epg_smb">App preferences</string>
     <string name="playlists_refreshed_guide_unavailable">Playlists refreshed. Guide unavailable.</string>
     <string name="press_again_to_delete">Press again to delete</string>
     <string name="press_ok_again_to_delete_the">Press OK again to delete the playlist</string>
@@ -236,12 +236,12 @@
     <string name="share_not_found">Share not found</string>
     <string name="share_not_found_on_the_server">Share not found on the server</string>
     <string name="shares">" · Shares: "</string>
-    <string name="shares_found">"Shares found: "</string>
+    <string name="shares_found">Connected. Network folders found: %1$d</string>
     <string name="showing_saved_guide_1_s">Showing saved guide · %1$s</string>
     <string name="smb_1_s_2_s">smb://%1$s · %2$s</string>
-    <string name="smb_file_buffer">SMB file buffer</string>
+    <string name="smb_file_buffer">File playback buffer</string>
     <string name="smb_server_address_username_and_password">SMB: server address, username, and password</string>
-    <string name="smb_shares">SMB shares</string>
+    <string name="smb_shares">Network and files</string>
     <string name="stop">Stop</string>
     <string name="stopped_at_1_s_2_s">Stopped at %1$s · %2$s</string>
     <string name="stream_interrupted_1_s">Stream interrupted (%1$s)</string>
@@ -299,7 +299,7 @@
     <string name="video_view_fit_description">Show the whole picture and keep its proportions.</string>
     <string name="video_view_stretch_description">Fill the screen by adjusting the width and height independently.</string>
     <string name="video_view_original_description">Use the source size when it fits. Larger pictures scale down.</string>
-    <string name="shared_iptv_smb_setting">Applies to IPTV and SMB.</string>
+    <string name="shared_iptv_smb_setting">Applies to IPTV and video files.</string>
     <string name="dlna_network_libraries">Discover media libraries on your network</string>
     <string name="open_network_link">Open link</string>
     <string name="invalid_stream_url">Enter a valid HTTP, HTTPS or RTSP address.</string>
@@ -321,8 +321,9 @@
     <string name="previous_channel">Last channel</string>
     <string name="preferred_audio">Preferred audio language</string>
     <string name="continue_watching">Continue watching</string>
+    <string name="hide_resume_card">Hide</string>
     <string name="stream_info">Show stream details in the player</string>
-    <string name="smb_sort">SMB sorting</string>
+    <string name="smb_sort">File sorting</string>
     <string name="sort_name">Name (A–Z)</string>
     <string name="sort_date">Modified (newest first)</string>
     <string name="sort_size">Size (largest first)</string>
@@ -331,14 +332,14 @@
     <string name="buffered_time">Buffered %1$.1f s</string>
     <string name="timer_minutes">%1$d min</string>
     <string name="timer_left">Remaining time %1$d min</string>
-    <string name="folder_shelf">Favorite SMB folders</string>
+    <string name="folder_shelf">Favorite folders</string>
     <string name="storage_title">Storage and history</string>
     <string name="free_space">Free space</string>
     <string name="logos_cache">Channel logos</string>
     <string name="guide_cache">TV guide cache</string>
-    <string name="metadata_cache">SMB file details</string>
+    <string name="metadata_cache">File details</string>
     <string name="clear_tv">Clear recent channels</string>
-    <string name="clear_smb">Clear SMB positions and watched marks</string>
+    <string name="clear_smb">Clear file positions and watched marks</string>
     <string name="clear_again">Press again to confirm clearing</string>
     <string name="clear_ok">Cleared</string>
     <string name="storage_error">Storage operation failed</string>
@@ -364,4 +365,8 @@
     <string name="file_behavior">When reopening a file</string>
     <string name="ask_each_time">Always ask</string>
     <string name="resume_file">Resume from saved position</string>
+    <string name="video_all">Play all</string>
+    <string name="video_queue">Play queue</string>
+    <string name="video_order">Playback order</string>
+    <string name="video_none">No videos found in the selected folders.</string>
 </resources>

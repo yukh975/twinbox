@@ -169,7 +169,7 @@ fun AddServerScreen(
                                 .onSuccess { list ->
                                     ok = true
                                     message = if (list.isEmpty()) appText(R.string.connected_no_shared_folders_found)
-                                    else appText(R.string.shares_found) + list.take(8).joinToString(" · ")
+                                    else appText(R.string.shares_found, list.size) + " · " + list.take(8).joinToString(" · ")
                                 }
                                 .onFailure { e -> ok = false; message = friendlySmbError(e) }
                             checking = false

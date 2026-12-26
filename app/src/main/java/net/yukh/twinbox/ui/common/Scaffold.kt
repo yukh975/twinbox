@@ -183,7 +183,7 @@ private fun HoldMark() {
 internal fun Modifier.buttonSurface(selected: Boolean = false): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(9.dp)
-    this.onFocusChanged { focused = it.hasFocus }
+    this.wakeFocus().onFocusChanged { focused = it.hasFocus }
         .clip(shape)
         .background(if (focused) FocusBg else PanelHi)
         .border(

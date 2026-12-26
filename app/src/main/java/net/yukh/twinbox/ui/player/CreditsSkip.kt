@@ -1,7 +1,7 @@
 package net.yukh.twinbox.ui.player
 
 /** One instance per video. Only committed user actions can complete it early. */
-internal class CreditsSkip(private val markWatched: () -> Unit) {
+internal class CreditsSkip(private val thresholdSec: Int, private val markWatched: () -> Unit) {
     var completed = false
         private set
 
@@ -13,7 +13,7 @@ internal class CreditsSkip(private val markWatched: () -> Unit) {
 
     private fun completeIfNearEnd(positionMs: Long, durationMs: Long) {
         if (completed || durationMs <= 0 || positionMs !in 0L..durationMs) return
-        if (durationMs - positionMs <= 10_000L) {
+        if (thresholdSec > 0 && durationMs - positionMs <= thresholdSec * 1000L) {
             completed = true
             markWatched()
         }

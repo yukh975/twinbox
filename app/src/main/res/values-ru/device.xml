@@ -1,0 +1,17 @@
+<resources>
+    <string name="device_media">На устройстве</string>
+    <string name="device_sources">Галерея и папки</string>
+    <string name="device_gallery">Галерея</string>
+    <string name="device_add">Выбрать из галереи</string>
+    <string name="device_add_hint">Выберите фото и видео, которые хотите открыть в Twinbox.</string>
+    <string name="device_folder">Выбрать папку</string>
+    <string name="device_folder_hint">Открывайте файлы напрямую, даже если их нет в галерее.</string>
+    <string name="device_error">Не удалось открыть файлы. Проверьте доступ и выберите файлы или папку заново.</string>
+    <string name="device_missing">На устройстве нет системного окна выбора файлов.</string>
+    <string name="device_remove">Убрать</string>
+    <string name="device_keep_original">Убрать из Twinbox? Исходные файлы останутся на устройстве.</string>
+    <string name="device_and_network">Источники медиа</string>
+    <string name="device_files">Выбрать отдельные файлы</string>
+    <string name="device_cloud">Фото из облака</string>
+    <string name="device_cloud_hint">Выберите Google Фото в системных настройках, если этот источник доступен. Затем вернитесь и нажмите «Выбрать из галереи».</string>
+</resources>

@@ -1,6 +1,16 @@
 package net.yukh.twinbox.ui.settings
 
 import net.yukh.twinbox.R
+import net.yukh.twinbox.ui.photos.PhotoRequest
+import net.yukh.twinbox.ui.photos.PhotoSettingsScreen
+import net.yukh.twinbox.ui.common.SectionCard
+import net.yukh.twinbox.ui.common.SectionGrid
+import net.yukh.twinbox.data.watchedThreshold
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import net.yukh.twinbox.appText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +51,7 @@ import kotlinx.coroutines.delay
 import net.yukh.twinbox.AppLanguage
 import net.yukh.twinbox.Routes
 import net.yukh.twinbox.data.AppRepo
+import net.yukh.twinbox.data.SettingsGroup
 import net.yukh.twinbox.data.StorageItem
 import net.yukh.twinbox.data.FileBehavior
 import net.yukh.twinbox.data.SubtitleColor
@@ -59,7 +70,6 @@ import net.yukh.twinbox.data.smbCounts
 import net.yukh.twinbox.ui.common.AutoFocus
 import net.yukh.twinbox.ui.common.FocusRow
 import net.yukh.twinbox.ui.common.ScreenScaffold
-import net.yukh.twinbox.ui.common.isTvDevice
 import net.yukh.twinbox.ui.common.screenContentPad
 import net.yukh.twinbox.ui.theme.Accent
 import net.yukh.twinbox.ui.theme.Bg
@@ -69,24 +79,71 @@ import net.yukh.twinbox.ui.theme.TextMain
 import java.text.SimpleDateFormat
 import java.util.Locale
 
+internal enum class SettingsPage(
+    val route: String, val title: Int, val hint: Int, val icon: ImageVector, val first: String,
+    val shortHint: Int, val shortTitle: Int = title,
+) {
+    GENERAL("settings/general", R.string.general, R.string.general_hint, Icons.Filled.Tune,
+        Routes.LANGUAGE, R.string.short_home),
+    TV("settings/television", R.string.television, R.string.television_hint, Icons.Filled.LiveTv,
+        Routes.ADD_PLAYLIST, R.string.short_tv_hint, R.string.short_tv),
+    FILES("settings/files", R.string.smb_shares, R.string.network_hint, Icons.Filled.Storage,
+        Routes.SMB, R.string.short_network_hint, R.string.short_files),
+    PLAYER("settings/player", R.string.player, R.string.player_hint, Icons.Filled.Movie,
+        Routes.APPEARANCE, R.string.short_player_hint, R.string.short_player),
+    PHOTOS(Routes.PHOTO_SETTINGS, R.string.ph_settings, R.string.photos_hint, Icons.Filled.PhotoLibrary,
+        Routes.PHOTO_SETTINGS, R.string.short_photos_hint, R.string.short_photos),
+    DATA("settings/data", R.string.data, R.string.data_hint, Icons.Filled.Save,
+        Routes.STORAGE, R.string.short_data_hint),
+}
+
 @Composable
-fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit) {
+internal fun SettingsScreen(nav: NavHostController) {
+    ScreenScaffold(appText(R.string.settings), showBack = true) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenContentPad())) {
+            SectionGrid(SettingsPage.entries.map { page ->
+                SectionCard(page.route, page.icon, appText(page.title), appText(page.hint),
+                    appText(page.shortTitle), appText(page.shortHint)) { nav.navigate(page.route) }
+            })
+        }
+    }
+}
+
+internal fun watchedLabel(seconds: Int) = when (seconds) {
+    0 -> appText(R.string.watched_disabled)
+    60 -> appText(R.string.watched_min)
+    120, 180 -> appText(R.string.watched_mins, seconds / 60)
+    300 -> appText(R.string.watched_five)
+    else -> appText(R.string.watched_sec, seconds)
+}
+
+@Composable
+internal fun SettingsDetail(
+    page: SettingsPage, repo: AppRepo, nav: NavHostController,
+    openPhotos: (PhotoRequest) -> Unit, refreshAll: () -> Unit,
+) {
+    if (page == SettingsPage.PHOTOS) {
+        PhotoSettingsScreen(repo, openPhotos)
+        return
+    }
     val language = AppLanguage.current(LocalContext.current)
     val state by repo.state.collectAsStateWithLifecycle()
     val sync by repo.sync.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
     val focus = remember { FocusRequester() }
+    val ambient = net.yukh.twinbox.ui.common.LocalAmbient.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var returnRoute by rememberSaveable { mutableStateOf(Routes.LANGUAGE) }
+    var returnRoute by rememberSaveable(page) { mutableStateOf(page.first) }
     var indexWithoutPlaylists by rememberSaveable { mutableStateOf(0) }
     var armed by remember { mutableStateOf<String?>(null) }
     val loadedAt = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
     // Restore after the child has released focus, including a quick Back during animation.
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (ambient != null && (ambient.sleeping || ambient.restoring)) return@repeatOnLifecycle
             val route = returnRoute
             if (list.layoutInfo.visibleItemsInfo.none { it.key == route }) {
-                val count = if (route == Routes.LANGUAGE) 0 else repo.state.value.playlists.size
+                val count = if (page == SettingsPage.TV) repo.state.value.playlists.size else 0
                 list.scrollToItem((indexWithoutPlaylists + count).coerceAtLeast(0))
             }
             focus.requestWhenReady()
@@ -97,7 +154,7 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
         item(key = route) {
             SettingsRow(appText(title), subtitle, focusRequester = focus.takeIf { route == returnRoute }) {
                 val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == route }
-                val count = if (route == Routes.LANGUAGE) 0 else state.playlists.size
+                val count = if (page == SettingsPage.TV) state.playlists.size else 0
                 indexWithoutPlaylists = (row?.index ?: 0) - count
                 returnRoute = route
                 nav.navigate(route)
@@ -111,97 +168,112 @@ fun SettingsScreen(repo: AppRepo, nav: NavHostController, refreshAll: () -> Unit
         }
     }
 
-    ScreenScaffold(appText(R.string.settings), showBack = true) {
+    ScreenScaffold(appText(page.title), showBack = true) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
             state = list,
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(bottom = 48.dp),
         ) {
-            destination(Routes.LANGUAGE, R.string.app_language, appText(language.labelRes))
-
-            item { SectionTitle("IPTV") }
-            items(state.playlists, key = { "playlist:${it.id}" }) { pl ->
-                val confirm = armed == pl.id
-                SettingsRow(
-                    title = pl.name,
-                    subtitle = when {
-                        confirm -> appText(R.string.press_ok_again_to_delete_the)
-                        pl.error.isNotBlank() -> pl.error
-                        else -> appText(R.string.channels_1_s, pl.channelCount) + if (pl.loadedAt > 0) " · " + loadedAt.format(pl.loadedAt) else ""
-                    },
-                    trailing = appText(R.string.delete_46),
-                    error = confirm || pl.error.isNotBlank(),
-                ) {
-                    if (confirm) {
-                        armed = null
-                        repo.removePlaylist(pl.id)
-                    } else {
-                        armed = pl.id
+            when (page) {
+                SettingsPage.GENERAL -> {
+                    destination(Routes.LANGUAGE, R.string.app_language, appText(language.labelRes))
+                    destination(Routes.START_SECTION, R.string.startup_section, startLabel(state.visibleStart()))
+                    item { SettingsRow(appText(R.string.exit_confirm), checked = state.confirmExit) { repo.setConfirmExit(!state.confirmExit) } }
+                    destination(Routes.HOME_SECTIONS, R.string.home_sections)
+                    item { GroupReset(repo, SettingsGroup.HOME, appText(R.string.home_title)) }
+                }
+                SettingsPage.TV -> {
+                    items(state.playlists, key = { "playlist:${it.id}" }) { pl ->
+                        val confirm = armed == pl.id
+                        SettingsRow(
+                            title = pl.name,
+                            subtitle = when {
+                                confirm -> appText(R.string.press_ok_again_to_delete_the)
+                                pl.error.isNotBlank() -> pl.error
+                                else -> appText(R.string.channels_1_s, pl.channelCount) + if (pl.loadedAt > 0) " · " + loadedAt.format(pl.loadedAt) else ""
+                            },
+                            trailing = appText(R.string.delete_46),
+                            error = confirm || pl.error.isNotBlank(),
+                        ) {
+                            if (confirm) {
+                                armed = null
+                                repo.removePlaylist(pl.id)
+                            } else {
+                                armed = pl.id
+                            }
+                        }
                     }
+                    destination(Routes.ADD_PLAYLIST, R.string.add_playlist)
+                    item {
+                        SettingsRow(
+                            appText(R.string.refresh_playlists_and_guide),
+                            when {
+                                sync.running -> sync.text
+                                sync.text.isNotBlank() -> sync.text
+                                else -> appText(R.string.download_playlists_and_guide_again)
+                            },
+                            error = sync.failed,
+                            busy = sync.running,
+                            onClick = refreshAll,
+                        )
+                    }
+                    destination(Routes.EPG, R.string.program_guide, state.epgUrl.ifBlank { appText(R.string.from_the_playlists_x_tvg_url) })
+
+                    destination(Routes.IPTV_BUFFER, R.string.iptv_buffer, appText(R.string.label_1_s_s, state.iptvBufferSeconds()))
+
+                    item {
+                        SettingsRow(
+                            appText(R.string.hide_adult_categories),
+                            checked = state.hideAdultCategories,
+                        ) { repo.setHideAdultCategories(!state.hideAdultCategories) }
+                    }
+
+                    item {
+                        SettingsRow(appText(R.string.auto_play_last), checked = state.autoPlayLast) {
+                            repo.setAutoPlayLast(!state.autoPlayLast)
+                        }
+                    }
+                    destination(Routes.IPTV_OPTIONS, R.string.iptv_options)
+                    item { GroupReset(repo, SettingsGroup.IPTV, appText(page.title)) }
                 }
-            }
-            destination(Routes.ADD_PLAYLIST, R.string.add_playlist)
-            item {
-                SettingsRow(
-                    appText(R.string.refresh_playlists_and_guide),
-                    when {
-                        sync.running -> sync.text
-                        sync.text.isNotBlank() -> sync.text
-                        else -> appText(R.string.download_playlists_and_guide_again)
-                    },
-                    error = sync.failed,
-                    busy = sync.running,
-                    onClick = refreshAll,
-                )
-            }
-            destination(Routes.EPG, R.string.program_guide, state.epgUrl.ifBlank { appText(R.string.from_the_playlists_x_tvg_url) })
+                SettingsPage.FILES -> {
+                    destination(Routes.SMB, R.string.network, smbCounts(state.servers.size, state.favoriteFolders().count { !it.first.local }))
+                    destination(Routes.ADD_SERVER, R.string.add_server)
 
-            destination(Routes.IPTV_BUFFER, R.string.iptv_buffer, appText(R.string.label_1_s_s, state.iptvBufferSeconds()))
-
-            item {
-                SettingsRow(
-                    appText(R.string.hide_adult_categories),
-                    checked = state.hideAdultCategories,
-                ) { repo.setHideAdultCategories(!state.hideAdultCategories) }
-            }
-
-            item {
-                SettingsRow(appText(R.string.auto_play_last), checked = state.autoPlayLast) {
-                    repo.setAutoPlayLast(!state.autoPlayLast)
+                    destination(Routes.SMB_SORT, R.string.smb_sort, sortLabel(state.smbOrder))
+                    destination(Routes.FILE_BEHAVIOR, R.string.file_behavior, behaviorLabel(state.fileBehavior))
+                    item { GroupReset(repo, SettingsGroup.SMB, appText(R.string.smb_shares)) }
                 }
-            }
-            destination(Routes.IPTV_OPTIONS, R.string.iptv_options)
-            item { SectionTitle(appText(R.string.smb_shares)) }
-            destination(Routes.SMB, R.string.network, smbCounts(state.servers.size, state.favoriteFolders().size))
-            destination(Routes.ADD_SERVER, R.string.add_server)
+                SettingsPage.PLAYER -> {
+                    destination(Routes.APPEARANCE, R.string.player_appearance)
+                    destination(Routes.AUDIO_LANGUAGE, R.string.preferred_audio, audioLabel(state.preferredAudio))
+                    item {
+                        SettingsRow(appText(R.string.stream_info), checked = state.showStreamInfo) {
+                            repo.setStreamInfo(!state.showStreamInfo)
+                        }
+                    }
+                    destination(Routes.VIDEO_VIEW_MODE, R.string.video_view_mode, videoViewModeLabel(state.videoViewMode))
+                    item {
+                        SettingsRow(
+                            appText(R.string.when_a_file_ends),
+                            if (state.autoNext) appText(R.string.play_the_next_file_in_the) else appText(R.string.return_to_the_file_list),
+                        ) { repo.setAutoNext(!state.autoNext) }
+                    }
+                    destination(Routes.WATCHED_THRESHOLD, R.string.watched_threshold,
+                        watchedLabel(state.watchedThreshold()) + " · " + appText(R.string.watched_help))
+                    destination(Routes.SMB_BUFFER, R.string.smb_file_buffer, appText(R.string.label_1_s_s, state.bufferSec))
 
-            destination(Routes.SMB_SORT, R.string.smb_sort, sortLabel(state.smbOrder))
-            destination(Routes.FILE_BEHAVIOR, R.string.file_behavior, behaviorLabel(state.fileBehavior))
-            item { SectionTitle(appText(R.string.player)) }
-            destination(Routes.APPEARANCE, R.string.player_appearance)
-            destination(Routes.AUDIO_LANGUAGE, R.string.preferred_audio, audioLabel(state.preferredAudio))
-            item {
-                SettingsRow(appText(R.string.stream_info), checked = state.showStreamInfo) {
-                    repo.setStreamInfo(!state.showStreamInfo)
+                    item { GroupReset(repo, SettingsGroup.PLAYER, appText(R.string.player)) }
                 }
+                SettingsPage.DATA -> {
+                    destination(Routes.STORAGE, R.string.storage_title)
+                    destination(Routes.BACKUP, R.string.backup, appText(R.string.cloud_backup_code_or_file))
+                    // This section has actions only. The reset must never delete user data.
+                    item { ResetControl(appText(R.string.data), false) { false } }
+                }
+                SettingsPage.PHOTOS -> Unit // Own scaffold above
             }
-            destination(Routes.VIDEO_VIEW_MODE, R.string.video_view_mode, videoViewModeLabel(state.videoViewMode))
-            item {
-                SettingsRow(
-                    appText(R.string.when_a_file_ends),
-                    if (state.autoNext) appText(R.string.play_the_next_file_in_the) else appText(R.string.return_to_the_file_list),
-                ) { repo.setAutoNext(!state.autoNext) }
-            }
-            destination(Routes.SMB_BUFFER, R.string.smb_file_buffer, appText(R.string.label_1_s_s, state.bufferSec))
-
-            item { SectionTitle(appText(R.string.home_title)) }
-            destination(Routes.START_SECTION, R.string.startup_section, startLabel(state.visibleStart()))
-            item { SettingsRow(appText(R.string.exit_confirm), checked = state.confirmExit) { repo.setConfirmExit(!state.confirmExit) } }
-            destination(Routes.HOME_SECTIONS, R.string.home_sections)
-            item { SectionTitle(appText(R.string.data)) }
-            destination(Routes.STORAGE, R.string.storage_title)
-            destination(Routes.BACKUP, R.string.backup, appText(R.string.cloud_backup_code_or_file))
         }
     }
 }
@@ -259,7 +331,6 @@ internal fun SettingsRow(
     checked: Boolean? = null,
     onClick: () -> Unit,
 ) {
-    val tv = isTvDevice()
     val modifier = if (checked == null) Modifier else Modifier.semantics {
         role = Role.Checkbox
         toggleableState = ToggleableState(checked)
@@ -275,13 +346,13 @@ internal fun SettingsRow(
                 title,
                 fontSize = 17.sp,
                 color = if (focused) Accent else TextMain,
-                maxLines = if (tv && checked == null) 1 else Int.MAX_VALUE,
+                softWrap = true,
             )
             if (subtitle.isNotBlank()) {
                 Text(
                     subtitle,
                     fontSize = 12.sp,
-                    maxLines = if (tv) 2 else Int.MAX_VALUE,
+                    softWrap = true,
                     color = when {
                         error -> Live
                         busy -> Accent
@@ -338,6 +409,7 @@ internal fun HomeSectionsScreen(repo: AppRepo) {
                 SettingsRow(label, checked = section !in state.hiddenSections,
                     focusRequester = focus.takeIf { section == HomeSection.IPTV }) { repo.toggleSection(section) }
             }
+            item { GroupReset(repo, SettingsGroup.SECTIONS, appText(R.string.home_sections)) }
         }
     }
 }
@@ -412,7 +484,7 @@ internal class NumberOption(
 )
 
 @Composable
-internal fun NumberSettings(title: Int, options: List<NumberOption>) {
+internal fun NumberSettings(repo: AppRepo, group: SettingsGroup, title: Int, options: List<NumberOption>) {
     var selected by rememberSaveable { mutableStateOf<Int?>(null) }
     var last by rememberSaveable { mutableStateOf(options.first().title) }
     val current = options.firstOrNull { it.title == selected }
@@ -436,6 +508,7 @@ internal fun NumberSettings(title: Int, options: List<NumberOption>) {
                     selected = option.title
                 }
             }
+            item { GroupReset(repo, group, appText(title)) }
         }
     }
 }
@@ -444,7 +517,7 @@ internal fun NumberSettings(title: Int, options: List<NumberOption>) {
 internal fun IptvOptions(repo: AppRepo) {
     val state by repo.state.collectAsStateWithLifecycle()
     val hours = { h: Int -> appText(R.string.period_hours, h) }
-    NumberSettings(R.string.iptv_options, listOf(
+    NumberSettings(repo, SettingsGroup.IPTV_OPTIONS, R.string.iptv_options, listOf(
         NumberOption(R.string.reconnect_count, RECONNECT_OPTIONS, state.reconnectAttempts,
             { if (it == 0) appText(R.string.off) else it.toString() }, repo::setReconnectAttempts),
         NumberOption(R.string.playlist_period, PLAYLIST_PERIODS, state.playlistHours, hours, repo::setPlaylistHours),
@@ -458,9 +531,10 @@ internal fun IptvOptions(repo: AppRepo) {
 }
 
 internal fun startLabel(section: HomeSection?) = when (section) {
-    HomeSection.IPTV -> "IPTV"
+    HomeSection.IPTV -> appText(R.string.television)
     HomeSection.GUIDE -> appText(R.string.tv_guide)
-    HomeSection.SMB -> "SMB/CIFS"
+    HomeSection.DEVICE -> appText(R.string.device_media)
+    HomeSection.SMB -> appText(R.string.smb_shares)
     HomeSection.DLNA -> "DLNA / UPnP"
     HomeSection.LINK -> appText(R.string.open_network_link)
     HomeSection.FOLDERS -> appText(R.string.folder_shelf)
@@ -479,7 +553,7 @@ internal fun behaviorLabel(value: FileBehavior) = appText(when (value) {
 @Composable
 internal fun AppearanceScreen(repo: AppRepo) {
     val state by repo.state.collectAsStateWithLifecycle()
-    NumberSettings(R.string.player_appearance, listOf(
+    NumberSettings(repo, SettingsGroup.APPEARANCE, R.string.player_appearance, listOf(
         NumberOption(R.string.hide_controls, OSD_SECONDS, state.osdSeconds,
             { appText(R.string.label_1_s_s, it) }, repo::setOsdSeconds),
         NumberOption(R.string.sub_scale, SUBTITLE_SIZES, state.subtitlePercent,
