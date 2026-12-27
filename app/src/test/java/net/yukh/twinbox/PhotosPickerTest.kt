@@ -81,4 +81,41 @@ class PhotosPickerTest {
         picker.close()
         assertTrue(dropped)
     }
+
+    @Test fun streamAndGrantAreClosedTogether() = runBlocking {
+        var time = 10L
+        var dropped = 0
+        var disconnected = false
+        lateinit var message: ByteArray
+        val picker = PhotosPicker(transport = { url, _, method ->
+            when {
+                method == "DELETE" -> { dropped++; byteArrayOf() }
+                url.endsWith("/pair") -> pair.toByteArray()
+                url.endsWith("/take") -> message
+                url.endsWith("/sessions/abc") -> """{"mediaItemsSet":true}""".toByteArray()
+                else -> """{"mediaItems":[$sample]}""".toByteArray()
+            }
+        }, connect = { url, _, auth, range ->
+            check(auth == "temporary" && range == "bytes=7-")
+            object : java.net.HttpURLConnection(java.net.URL(url)) {
+                override fun disconnect() { disconnected = true }
+                override fun usingProxy() = false
+                override fun connect() {}
+                override fun getResponseCode() = 206
+                override fun getHeaderField(name: String) = "bytes 7-8/9"
+                override fun getInputStream() = byteArrayOf(7,8).inputStream()
+            }
+        }, wait = {}, now = { time })
+        val item = picker.select { if (it != null) message = seal(it) }.single()
+        val open = picker.video(item, 7)
+        assertEquals(7, open.read())
+        time += 3600000
+        picker.checkExpiry()
+        picker.awaitExpiry()
+        assertTrue(runCatching { picker.video(item, 7) }.exceptionOrNull() is Expired)
+        picker.close()
+        picker.close()
+        assertTrue(disconnected)
+        assertEquals(1, dropped)
+    }
 }

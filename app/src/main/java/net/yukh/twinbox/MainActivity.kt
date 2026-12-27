@@ -1,6 +1,9 @@
 package net.yukh.twinbox
 
 import net.yukh.twinbox.ui.common.TvAmbient
+import net.yukh.twinbox.update.NoticeCheck
+import net.yukh.twinbox.update.ReleaseNotices
+import net.yukh.twinbox.update.ReleaseNotice
 import net.yukh.twinbox.ui.common.TvAmbientHost
 import net.yukh.twinbox.ui.common.AmbientDialogKeys
 import android.content.Context
@@ -188,6 +191,11 @@ class MainActivity : ComponentActivity() {
             var hasUpdate by remember { mutableStateOf(false) }
             var openUpdate by remember { mutableStateOf(false) }
             val lifecycle = LocalLifecycleOwner.current.lifecycle
+            val notices = remember { if (BuildConfig.GOOGLE_PLAY) ReleaseNotices(applicationContext) else null }
+            val release = notices?.available?.collectAsStateWithLifecycle()
+            if (notices != null) LaunchedEffect(lifecycle, notices) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { notices.monitor(applicationContext) }
+            }
             // Уход с экрана на ТВ чаще оставляет процесс живым. Проверяем GitHub
             // каждый раз, когда приложение снова видно, а не только при холодном старте.
             if (BuildConfig.SELF_UPDATE) LaunchedEffect(lifecycle) {
@@ -203,6 +211,9 @@ class MainActivity : ComponentActivity() {
                 TvAmbientHost(ambient) {
                     AppNavHost(
                         repo, proxy, updater,
+                        release = { release?.value },
+                        checkRelease = { checkNotNull(notices).checkNow() },
+                        notices = notices,
                         updateAvailable = hasUpdate,
                         openUpdate = openUpdate,
                         onOpenUpdate = { openUpdate = true },
@@ -281,6 +292,9 @@ fun AppNavHost(
     openUpdate: Boolean = false,
     onOpenUpdate: () -> Unit = {},
     onUpdateOpened: () -> Unit = {},
+    release: () -> ReleaseNotice? = { null },
+    checkRelease: suspend () -> NoticeCheck,
+    notices: ReleaseNotices? = null,
 ) {
     val nav = rememberNavController()
     val dlnaBrowser = remember { DlnaBrowserState() }
@@ -401,6 +415,7 @@ fun AppNavHost(
                 },
                 incomingLink = incomingLink,
                 onLinkConsumed = { activity?.incomingLink?.value = null },
+                release = release,
                 updateAvailable = updateAvailable,
                 onOpenUpdate = onOpenUpdate,
                 onResumeFile = { id, path -> nav.navigate(Routes.file(id, path)) },
@@ -556,7 +571,7 @@ fun AppNavHost(
             )
         }
         menuDestination(Routes.ABOUT) {
-            AboutScreen(repo, updater) { nav.navigate(Routes.UPDATE) }
+            AboutScreen(repo, release(), checkRelease, notices) { nav.navigate(Routes.UPDATE) }
         }
         menuDestination(Routes.BACKUP) {
             net.yukh.twinbox.ui.settings.BackupScreen(repo) { nav.popBackStack() }

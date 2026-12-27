@@ -11,9 +11,10 @@
     <string name="project_netadm_description">Tools for network and system administrators</string>
     <string name="about_app_title">About</string>
     <string name="about_app_subtitle">Version, updates, our projects</string>
-    <string name="about_debug_build">Debug build</string>
-    <string name="about_release_build">Release</string>
-    <string name="about_build_details">%1$s · %2$d · key %3$s</string>
+    <string name="notice_source">Update notifications</string>
+    <string name="notice_public">Public releases</string>
+    <string name="notice_internal">Internal testing</string>
+    <string name="notice_internal_hint">Only invited accounts can update via Google Play. What’s new shows the installed version.</string>
     <string name="about_updates">Updates</string>
     <string name="about_check_updates">Check for updates</string>
     <string name="about_auto_update">Check at startup</string>
@@ -25,7 +26,34 @@
     <string name="language_russian" translatable="false">Русский</string>
     <string name="language_english" translatable="false">English</string>
     <string name="language_simplified_chinese" translatable="false">简体中文</string>
-    <string name="privacy_policy">Privacy policy</string>
     <string name="about_play_subtitle">Version and privacy policy</string>
-    <string name="privacy_url">https://twinbox.yukh.net/privacy/</string>
+    <string name="notice_installed">Installed version %1$s</string>
+    <string name="notice_new">New version %1$s</string>
+    <string name="notice_checking">Checking for updates…</string>
+    <string name="notice_offline">No internet connection</string>
+    <string name="notice_found">A new version of Twinbox is available (%1$s)</string>
+    <string name="notice_available_version">Available version %1$s</string>
+    <string name="notice_current">You have the latest version of Twinbox</string>
+    <string name="notice_failed">Could not check for updates</string>
+    <string name="notice_play">Open in Google Play</string>
+    <string name="notice_alpha">Closed testing. Only enrolled testers can update through Google Play.</string>
+    <string name="notice_history">What’s new</string>
+    <string name="notice_history_url">https://twinbox.yukh.net/changelog/</string>
+    <string name="notice_last">Last checked %1$s</string>
+    <string name="notice_never">No successful checks yet</string>
+    <string name="notice_period">Check automatically</string>
+    <string name="notice_hourly">Hourly</string>
+    <string name="notice_daily">Daily</string>
+    <string name="notice_weekly">Weekly</string>
+    <string name="notice_manual">Manual only</string>
+    <string name="notice_copy">Copy version and device</string>
+    <string name="notice_copied">Version and device details copied</string>
+    <string name="notice_website">Website QR code</string>
+    <string name="notice_site_hint">Scan with your phone camera to open the Twinbox website.</string>
+    <string name="notice_play_hint">Scan with your phone camera to open the app page in Google Play.</string>
+    <string name="notice_open_failed">Could not open the app page</string>
+    <string name="notice_archive">Version history</string>
+    <string name="notice_loading">Loading changes…</string>
+    <string name="notice_unavailable">Release notes for this version are unavailable.</string>
+    <string name="notice_size">Download size %1$s</string>
 </resources>

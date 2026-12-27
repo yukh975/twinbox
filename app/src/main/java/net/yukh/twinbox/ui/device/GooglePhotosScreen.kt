@@ -4,9 +4,8 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -20,6 +19,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.*
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
@@ -27,7 +28,9 @@ import net.yukh.twinbox.data.*
 import net.yukh.twinbox.google.*
 import net.yukh.twinbox.net.NetworkMedia
 import net.yukh.twinbox.net.SmbProxy
-import net.yukh.twinbox.smb.SmbItem
+import net.yukh.twinbox.ui.photos.PhotoTile
+import net.yukh.twinbox.ui.player.StartSelectionVideos
+import net.yukh.twinbox.ui.player.VideoQueue
 import net.yukh.twinbox.ui.common.*
 import net.yukh.twinbox.ui.photos.PhotoRequest
 import net.yukh.twinbox.ui.photos.PhotoViewer
@@ -37,7 +40,7 @@ import net.yukh.twinbox.ui.settings.SettingsRow
 import net.yukh.twinbox.ui.theme.*
 
 @Composable
-internal fun GooglePhotosScreen(repo: AppRepo, proxy: SmbProxy, create: () -> PhotosPicker = { PhotosPicker() }, exit: () -> Unit) {
+internal fun GooglePhotosScreen(repo: AppRepo, proxy: SmbProxy, create: () -> PhotosPicker = { PhotosPicker(now = android.os.SystemClock::elapsedRealtime) }, exit: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     key(attempt) {
         val picker = remember { create() }
@@ -58,7 +61,7 @@ internal fun GooglePhotosScreen(repo: AppRepo, proxy: SmbProxy, create: () -> Ph
                 if (result.isEmpty()) error = R.string.gp_empty
                 else {
                     items = result
-                    delay(picker.remaining)
+                    picker.awaitExpiry()
                     error = R.string.gp_expired
                 }
             } catch (e: CancellationException) {
@@ -84,6 +87,7 @@ internal fun GooglePhotosScreen(repo: AppRepo, proxy: SmbProxy, create: () -> Ph
         if (selection == null) {
             PairScreen(qr, waiting, error, { attempt++ }, exit)
         } else {
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { picker.checkExpiry() }
             Gallery(repo, proxy, picker, selection, exit)
         }
     }
@@ -127,73 +131,115 @@ private fun PairScreen(qr: PairCode?, waiting: Boolean, error: Int, retry: () ->
 private fun Gallery(repo: AppRepo, proxy: SmbProxy, picker: PhotosPicker, items: List<PickedFile>, exit: () -> Unit) {
     // These objects live only while this route is on the back stack. Never register a persistent share.
     val context = LocalContext.current
-    val photos = remember(items) {
-        val source = Share("picker", appText(R.string.gp_title), "", kind = ShareKind.GALLERY)
-        items.mapIndexedNotNull { index, file ->
-            if (file.video) null else PhotoFile(source, SmbItem(file.name, index.toString(), false, mtime = file.created))
-        }
+    val settings = remember(items) { repo.state.value }
+    val selection = remember(items) {
+        PickerSelection(items, appText(R.string.gp_title), settings.photos.order, settings.smbOrder)
     }
+    val photos = selection.photos
+    val grid = settings.photos.grid && photos.isNotEmpty()
     val store = remember(picker) {
         PhotoStore(context.cacheDir, listing = { _, _ -> emptyList() }) { file ->
             picker.photo(items[file.item.path.toInt()], 3840)
         }
     }
+    val thumbnails = remember(picker) {
+        PhotoStore(context.cacheDir, listing = { _, _ -> emptyList() }) { file ->
+            picker.photo(items[file.item.path.toInt()], 320)
+        }
+    }
     var selected by remember { mutableIntStateOf(0) }
     var viewer by remember { mutableStateOf<PhotoRequest?>(null) }
-    var video by remember { mutableStateOf<PickedFile?>(null) }
+    var video by remember { mutableStateOf<String?>(null) }
+    var queue by remember { mutableStateOf<VideoQueue?>(null) }
+    var startVideos by remember { mutableStateOf(false) }
     var startShow by remember { mutableStateOf(false) }
-    val list = rememberLazyListState()
-    val movie = video
+    val list = rememberLazyGridState()
+    val activeQueue = queue
+    val path = activeQueue?.current ?: video
     val request = viewer
-    if (movie != null) {
-        val media = remember(movie) {
-            NetworkMedia(proxy.urlFor("video.mp4", { picker.videoLength(movie) }) { picker.video(movie, it) },
-                movie.name, "video/mp4")
+    if (path != null) {
+        key(path, activeQueue?.generation) {
+            val movie = items[path.toInt()]
+            val media = remember {
+                NetworkMedia(proxy.urlFor("video.mp4", { picker.videoLength(movie) }) { picker.video(movie, it) },
+                    movie.name, "video/mp4")
+            }
+            DisposableEffect(media) { onDispose { proxy.remove(media.url.substringAfterLast('/')) } }
+            PlayerScreen(repo, proxy, null, null, null, onExit = {
+                selected = selection.rows.indexOf(path.toInt())
+                video = null
+                queue = null
+            }, onSwitchChannel = {}, onNext = { video = it }, networkMedia = media,
+                queue = activeQueue, temporary = selection.progress.getValue(path))
         }
-        DisposableEffect(media) { onDispose { proxy.remove(media.url.substringAfterLast('/')) } }
-        PlayerScreen(repo, proxy, null, null, null, { video = null }, {}, {}, networkMedia = media)
         return
     }
     if (request != null) {
-        PhotoViewer(repo, proxy, request, store, temporary = photos) { viewer = null }
+        PhotoViewer(repo, proxy, request, store, temporary = photos,
+            onDisplayed = { selected = selection.rows.indexOf(it.path.toInt()) }) { viewer = null }
         return
     }
     val focus = remember { FocusRequester() }
     val target = remember { selected }
-    RestoreListFocus(list, target, focus, picker)
+    LaunchedEffect(list) {
+        if (list.layoutInfo.visibleItemsInfo.none { it.index == target }) list.scrollToItem(target)
+        focus.requestWhenReady()
+    }
     Box(Modifier.fillMaxSize().background(Bg).tvSafeAreaPadding()) {
         ScreenScaffold(appText(R.string.gp_title), appText(R.string.gp_temporary), showBack = true, actions = {
-            if (photos.isNotEmpty()) PillButton(appText(R.string.ph_show), { startShow = true })
-            Spacer(Modifier.width(10.dp))
             PillButton(appText(R.string.gp_disconnect), exit)
         }) {
-            Row(Modifier.fillMaxSize().padding(horizontal = screenContentPad()),
-                horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                LazyColumn(Modifier.weight(1.2f), state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(items) { index, item ->
-                        Box(Modifier.onFocusChanged { if (it.hasFocus) selected = index }) {
-                            SettingsRow(item.name, appText(when {
-                                !item.ready -> R.string.gp_processing
-                                item.video -> R.string.gp_video
-                                else -> R.string.gp_photo
-                            }), focusRequester = focus.takeIf { index == target }) {
-                                selected = index
-                                if (item.video && item.ready) video = item
-                                if (!item.video) viewer = PhotoRequest(start = PhotoRef("picker", index.toString()))
+            Column(Modifier.fillMaxSize().padding(horizontal = screenContentPad())) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (photos.isNotEmpty()) PillButton(appText(R.string.ph_show), { startShow = true })
+                    if (selection.playable.isNotEmpty()) PillButton(appText(R.string.video_all), { startVideos = true })
+                }
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    LazyVerticalGrid(
+                        columns = if (grid) GridCells.Adaptive(148.dp) else GridCells.Fixed(1),
+                        modifier = Modifier.weight(1.2f), state = list,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        itemsIndexed(selection.rows, key = { _, id -> id },
+                            span = { _, id -> GridItemSpan(if (grid && !items[id].video) 1 else maxLineSpan) }
+                        ) { index, id ->
+                            val item = items[id]
+                            val track = Modifier.onFocusChanged { if (it.hasFocus) selected = index }
+                            val requester = focus.takeIf { index == target }
+                            if (grid && !item.video) {
+                                PhotoTile(thumbnails, photos[index], true, 0, track, requester,
+                                    { viewer = PhotoRequest(start = photos[index].ref) }, { startShow = true })
+                            } else {
+                                val progress = selection.progress[id.toString()]
+                                Box(track) {
+                                    SettingsRow(item.name, appText(when {
+                                        !item.ready -> R.string.gp_processing
+                                        !item.video -> R.string.gp_photo
+                                        progress?.watched == true -> R.string.watched
+                                        (progress?.positionMs ?: 0) > 0 -> R.string.paused
+                                        else -> R.string.gp_video
+                                    }), focusRequester = requester) {
+                                        selected = index
+                                        if (progress != null) video = id.toString()
+                                        if (!item.video) viewer = PhotoRequest(start = photos[index].ref)
+                                    }
+                                }
                             }
                         }
                     }
-                }
-                val item = items[selected]
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    key(item) {
-                        val preview by produceState<android.graphics.Bitmap?>(null, item) {
-                            delay(180)
-                            value = withContext(Dispatchers.IO) {
-                                tryPhoto { picker.photo(item, 640).use { BitmapFactory.decodeStream(it) } }
+                    val item = items[selection.rows[selected]]
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        key(item) {
+                            val preview by produceState<android.graphics.Bitmap?>(null, item) {
+                                delay(180)
+                                value = withContext(Dispatchers.IO) {
+                                    tryPhoto { picker.photo(item, 640).use { BitmapFactory.decodeStream(it) } }
+                                }
                             }
+                            preview?.let { Image(it.asImageBitmap(), item.name, Modifier.fillMaxSize()) }
                         }
-                        preview?.let { Image(it.asImageBitmap(), item.name, Modifier.fillMaxSize()) }
                     }
                 }
             }
@@ -202,5 +248,9 @@ private fun Gallery(repo: AppRepo, proxy: SmbProxy, picker: PhotosPicker, items:
     if (startShow) StartShow(repo, null, { startShow = false }) { _, _ ->
         startShow = false
         viewer = PhotoRequest(show = true)
+    }
+    if (startVideos) StartSelectionVideos(selection.playable, { startVideos = false }) {
+        startVideos = false
+        queue = it
     }
 }

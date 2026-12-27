@@ -23,11 +23,11 @@ import java.util.concurrent.Executors
 internal class LegacyPlayer(context: Context, autoPlay: Boolean, format: String) : FilePlayback {
     private val windowsVideo = format == "wmv" || format == "asf"
     private val app = context.applicationContext
-    private var deferFonts = windowsVideo
+    private var deferFonts = true
     private fun engine() = LibVLC(app, arrayListOf(
         "--no-video-title-show", "--no-sub-autodetect-file", "--no-metadata-network-access",
     ).apply {
-        // Scanning all system fonts before the first frame can stall WMV for tens of seconds.
+        // Skip scanning fonts before the first frame on slow devices. Enable them when subtitles are selected.
         if (deferFonts) add("--text-renderer=none")
     })
     private var lib = engine()

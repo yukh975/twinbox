@@ -7,7 +7,7 @@
 A lightweight IPTV, SMB and DLNA media player for Android TV and Android phones.
 
 The Android app, photo pairing service and cloud backup server are open source under [Apache 2.0](LICENSE).
-Source version **26.12.26.137**.
+Source version **26.12.27.141**.
 
 - IPTV: add a playlist URL (M3U / Xtream / provider `get.php` links), groups,
   channel numbers, logos, XMLTV EPG.
@@ -37,6 +37,16 @@ On TV, press ↓ from the bottom menu row to reach the first available section. 
 
 Settings has six sections. You can reset individual groups. Home and Settings restore the selected card and scroll position when you go back.
 
+On Android TV, open your Google Photos selection to switch to a grid, sort items, start a slideshow or play videos in order. After the TV wakes, Twinbox checks whether your selection is still available. On phones, sorting uses the capture date when available.
+
+## Update alerts
+
+When a new version is available, the About icon pulses green. Open About → Check for updates to check now. You can also set the interval, see when the last check succeeded and open Google Play. Twinbox never installs updates itself.
+
+Release notes, version history and the privacy policy are available in About without a browser. You can copy version and device details or scan the website QR code on TV.
+
+If you have an invitation to internal testing, press and hold Check for updates to choose the notification channel on this device. INTERNAL next to the version number identifies internal alerts. Changing the channel does not grant Google Play access.
+
 ## Development scope
 
 To keep Twinbox lightweight, the feature set is fixed. Development is
@@ -46,7 +56,7 @@ limited to fixing bugs in existing features.
 
 ## Install
 
-[**Download APK · 26.12.26.137**](https://github.com/yukh975/twinbox/releases/download/v26.12.26.137/Twinbox-26.12.26.137.apk)
+[**Download APK · 26.12.27.141**](https://github.com/yukh975/twinbox/releases/download/v26.12.27.141/Twinbox-26.12.27.141.apk)
 
 Install without joining the test. Google Play signed this universal APK. For manual updates, download a newer APK from GitHub. Installing an APK alone does not enroll you in the Google Play test. To help test on Google Play, follow the steps below.
 
@@ -60,14 +70,16 @@ Use OpenJDK 17, Android SDK Platform 36 and Build Tools 35.0.0.
 To build a local debug APK with the Google Play configuration, run
 
 ```sh
-./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.26 -PappBuildNumber=137
+./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.27 -PappBuildNumber=141
 ```
 
 For a separate F-Droid build, see the [build instructions](docs/fdroid/build.md).
 
 ## Verify the signing certificate
 
-The Google Play app signing certificate for version 123 on Android 11 has this SHA-256 fingerprint
+To check the APK signature, run this command with Android SDK Build Tools. Compare the signer certificate SHA-256 digest with the value below. The separate .sha256 file on GitHub checks the file itself.
+
+`apksigner verify --print-certs Twinbox-26.12.27.141.apk`
 
 `aa2198c99f684577363c2c3698e954e7e098e22ff26fed19089c3ef56c1540bf`
 

@@ -580,7 +580,7 @@ internal fun BrowserScreen(
                                 starModifier = Modifier.onFocusChanged { f -> if (f.isFocused) selected = null },
                             )
                         } else if (it.isPhoto) {
-                            PhotoTile(repo, PhotoFile(share, it), grid, state.photos.cacheMb,
+                            PhotoTile(repo.photoStore, PhotoFile(share, it), grid, state.photos.cacheMb,
                                 Modifier.onFocusChanged { f -> if (f.isFocused) selected = it },
                                 itemFocus.takeIf { index == focusIndex }, { activate(it) }, { showMenu(it) })
                         } else FocusLine(

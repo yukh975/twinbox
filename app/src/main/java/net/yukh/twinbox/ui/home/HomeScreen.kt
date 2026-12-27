@@ -117,6 +117,7 @@ fun HomeScreen(
     onResumeFile: (String, String) -> Unit,
     onDevice: () -> Unit = {},
     onOpenShare: (shareId: String, path: String) -> Unit = { _, _ -> },
+    release: () -> net.yukh.twinbox.update.ReleaseNotice? = { null },
 ) {
     val st by repo.state.collectAsState()
     val channels by repo.channels.collectAsState()
@@ -235,7 +236,8 @@ fun HomeScreen(
                 appText(R.string.playlists_epg_smb)) { lastTile = 3; onSettings() })
             add(SectionCard("about", Icons.Filled.Info, stringResource(R.string.about_app_title),
                 stringResource(if (BuildConfig.GOOGLE_PLAY) R.string.about_play_subtitle else R.string.about_app_subtitle),
-                appText(R.string.short_about), appText(if (BuildConfig.GOOGLE_PLAY) R.string.short_privacy else R.string.about_app_subtitle))
+                appText(R.string.short_about), appText(if (BuildConfig.GOOGLE_PLAY) R.string.short_privacy else R.string.about_app_subtitle),
+                updateLabel = { release()?.let { stringResource(R.string.notice_new, it.versionName) } })
                 { lastTile = 4; onAbout() })
         }
         fun openShelf() {
@@ -378,6 +380,8 @@ fun HomeScreen(
             repo.setChannelGroup(channel.group)
             onPlayChannel(channel)
         }
+        Text("Twinbox ${net.yukh.twinbox.BuildConfig.VERSION_NAME}",
+            modifier = Modifier.padding(top = 12.dp), color = TextDim, fontSize = 12.sp)
     }
     }
 }

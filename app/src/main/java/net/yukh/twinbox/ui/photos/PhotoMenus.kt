@@ -47,11 +47,11 @@ internal fun PhotoDialog(title: String, close: () -> Unit, dismissLabel: Int = R
 }
 
 @Composable
-internal fun PhotoTile(repo: AppRepo, file: PhotoFile, grid: Boolean, cacheMb: Int, modifier: Modifier,
+internal fun PhotoTile(store: PhotoStore, file: PhotoFile, grid: Boolean, cacheMb: Int, modifier: Modifier,
                        focus: FocusRequester?, open: () -> Unit, menu: () -> Unit) {
-    val bitmap by produceState<Bitmap?>(null, file, cacheMb) {
+    val bitmap by produceState<Bitmap?>(null, store, file, cacheMb) {
         value = null
-        value = repo.photoStore.thumbnail(file, cacheMb)
+        value = store.thumbnail(file, cacheMb)
     }
     FocusRow(open, modifier, focus, onLongClick = menu, padding = PaddingValues(6.dp)) { focused ->
         val preview = @Composable {

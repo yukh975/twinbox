@@ -1,6 +1,15 @@
 package net.yukh.twinbox.ui.common
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -35,6 +44,7 @@ internal data class SectionCard(
     val caption: String,
     val shortTitle: String = title,
     val shortCaption: String = caption,
+    val updateLabel: (@Composable () -> String?)? = null,
     val open: () -> Unit,
 )
 
@@ -142,7 +152,7 @@ internal fun SectionGrid(
                                     card.open()
                                 }.padding(inset),
                         ) {
-                            Icon(card.icon, null, Modifier.size(26.dp), tint = TextMain)
+                            SectionIcon(card.icon, card.updateLabel)
                             Spacer(Modifier.height(8.dp))
                             Text(titles[column], Modifier.fillMaxWidth().heightIn(min = titleHeight), style = titleStyle, color = TextMain)
                             Spacer(Modifier.height(3.dp))
@@ -154,4 +164,28 @@ internal fun SectionGrid(
             }
         }
     }
+}
+
+@Composable
+private fun SectionIcon(icon: ImageVector, updateLabel: (@Composable () -> String?)?) {
+    val label = updateLabel?.invoke()
+    val size = Modifier.size(26.dp)
+    if (label == null) {
+        Icon(icon, null, size, tint = TextMain)
+        return
+    }
+
+    // One two-second cycle. Only the icon layer changes, not the grid or its focus.
+    val pulse = rememberInfiniteTransition(label = "release")
+    val opacity = pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.45f,
+        animationSpec = infiniteRepeatable(tween(1000), RepeatMode.Reverse),
+        label = "releaseOpacity",
+    )
+    Icon(
+        icon, null,
+        size.semantics { stateDescription = label }.graphicsLayer { alpha = opacity.value },
+        tint = Color(0xFF62DA96),
+    )
 }

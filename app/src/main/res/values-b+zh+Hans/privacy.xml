@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_policy">隐私政策</string>
+    <string name="privacy_intro">本政策适用于 Twinbox 网站、安卓应用及可选的云端备份服务。</string>
+    <string name="privacy_site_title">网站</string>
+    <string name="privacy_site">网站通过浏览器的本地存储记住语言选择。我们使用自有服务器 stats.yukh.net 上的 Matomo 统计页面浏览量和外部链接点击次数。我们不使用分析型 Cookie 或广告跟踪工具。访问网站或使用备份服务时，服务器会收到常规请求信息，例如 IP 地址、请求网址和浏览器信息。备份服务按 IP 地址限制请求频率。</string>
+    <string name="privacy_media_title">应用与媒体来源</string>
+    <string name="privacy_media">Twinbox 将播放列表、SMB 登录信息、收藏和播放进度保存在设备上。加载列表、节目指南和视频时，应用会连接您填写的来源。这些服务会收到相应的请求，并适用各自的隐私政策。应用的安装和更新由 Google Play 管理。旧版 APK 可能会连接 GitHub 检查更新。\n\n打开 DLNA / UPnP 时，Twinbox 会在局域网中发送发现请求，并读取响应的媒体服务器描述。通过直接链接或 DLNA 播放时，应用会连接到所选的媒体来源。</string>
+    <string name="privacy_photos_title">Android TV 上的 Google 相册</string>
+    <string name="privacy_photos">扫描二维码连接 Google 相册后，你可以自行选择要在电视上显示的照片和视频。Twinbox 使用所选文件及其文件名、拍摄日期等信息来显示临时图库、播放视频和幻灯片。电视前的所有人都能看到你选择的内容。请只连接可信的电视，并确认两台设备上的验证码一致。\n\n登录由 Google 处理，Twinbox 不会收到你的 Google 密码。电视直接从 Google 加载所选内容。配对服务使用 IP 地址限制请求频率，并在内存中暂存加密的会话数据，直到电视取走数据或配对码过期（有效期为五分钟）。配对服务器不会收到解密密钥、照片或视频。\n\n访问权限最长持续一小时。如需提前结束会话，请在电视上返回所选内容列表，选择“断开连接”或按返回键退出列表。Twinbox 会清除设备上的访问凭据，并请求 Google 结束会话。Twinbox 的备份不包含所选内容或访问令牌。原始文件会保留在 Google 相册中。你也可以在 Google 账号中撤销授权。\n\nTwinbox 仅将通过 Google 相册 API 获取的数据用于你选择的查看和播放功能。我们不会出售这些数据，也不会将其用于广告或训练人工智能模型。我们在使用和传输这些数据时遵守《Google API 服务用户数据政策》，包括其中的受限使用要求（Limited Use）。</string>
+    <string name="privacy_backup_title">可选备份</string>
+    <string name="privacy_backup">Twinbox 在设备上加密备份，然后才会保存到文件或上传到服务器。云端备份保留 14 天，也可以使用恢复码提前删除。恢复码本身不会发送到服务器。任何持有恢复码的人都可以还原或删除该备份。删除后，加密副本仍可能保留在服务器快照中。请妥善保管备份文件和恢复码。</string>
+    <string name="privacy_donations_title">BTC 捐赠</string>
+    <string name="privacy_donations">捐赠完全自愿。Twinbox 显示公开的比特币地址。发送捐赠后，交易会记录在公开的比特币区块链上，钱包服务商也可能处理该交易。</string>
+    <string name="privacy_contact_title">联系开发者</string>
+    <string name="privacy_contact">如有隐私方面的问题或请求，请通过 yukh.net 联系开发者。</string>
+</resources>

@@ -124,15 +124,17 @@ internal fun PlayerScreen(
     networkMedia: NetworkMedia? = null,
     queue: VideoQueue? = null,
     automatic: Boolean = false,
+    temporary: TemporaryVideo? = null,
 ) {
-    remember { PlayerUiState() }.Content(
+    remember { PlayerUiState(temporary) }.Content(
         repo, proxy, channelId, shareId, smbPath, onExit, onSwitchChannel, onNext, networkMedia, queue, automatic,
     )
 }
 
 // Keep the lifetime of unkeyed player state while avoiding the Android DEX register
 // limit in this composable. Source-specific state remains keyed inside Content.
-private class PlayerUiState {
+private class PlayerUiState(val temporary: TemporaryVideo?) {
+    var temporaryStarted = false
     var listOpen by mutableStateOf(false)
     var error by mutableStateOf("")
     var attempt by mutableIntStateOf(0)
@@ -193,6 +195,9 @@ private fun PlayerUiState.Content(
     val foreground = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && ambient?.sleeping != true
     var initiated by remember(channelId) { mutableStateOf(!automatic) }
     val rtsp = networkMedia?.url?.startsWith("rtsp:", ignoreCase = true) == true
+    val stream = networkMedia != null && temporary == null
+    // Remote controls depend on the route even while the share list is being restored.
+    val filePlayback = (shareId != null && smbPath != null) || temporary != null
     val stopInBackground = rtsp || (!phone && (channelId != null || networkMedia != null))
     val previousChannel = remember(channel, channels, state.recentChannels) {
         channel?.let { channels.previousPlayable(it, state.recentChannels) }
@@ -203,10 +208,12 @@ private fun PlayerUiState.Content(
     val skipChain = remember(channelId) { if (channelId != null && channelId == repo.skipTarget) repo.skipChain else 0 }
 
     val queueGeneration = remember(queue) { queue?.generation ?: 0 }
-    val resumeAt = remember(shareId, smbPath) { if (queue == null) repo.resumePosition(shareId, smbPath) else 0L }
-    var startChoice by remember(shareId, smbPath) { mutableStateOf(shareId != null && resumeAt > 0 && state.fileBehavior == FileBehavior.ASK) }
+    val resumeAt = remember(shareId, smbPath) {
+        if (queue != null) 0L else temporary?.positionMs ?: repo.resumePosition(shareId, smbPath)
+    }
+    var startChoice by remember(shareId, smbPath) { mutableStateOf(filePlayback && resumeAt > 0 && state.fileBehavior == FileBehavior.ASK) }
 
-    var neighbors by remember(share, smbPath) { mutableStateOf<Pair<String?, String?>>(null to null) }
+    var neighbors by remember(share, smbPath) { mutableStateOf(temporary?.previous to temporary?.next) }
     LaunchedEffect(share, smbPath) {
         if (queue != null || share == null || smbPath == null) return@LaunchedEffect
         val dir = smbPath.substringBeforeLast('/', "")
@@ -221,7 +228,7 @@ private fun PlayerUiState.Content(
     val bufferSec = remember {
         val settings = repo.state.value
         when {
-            networkMedia != null -> 2
+            stream -> 2
             channelId != null -> settings.iptvBufferSeconds()
             else -> settings.bufferSec
         }
@@ -238,7 +245,7 @@ private fun PlayerUiState.Content(
     val legacy = remember { if (format != null) LegacyPlayer(context, !startChoice, format) else null }
     val exo = remember {
         if (legacy != null) return@remember null
-        createPlayer(context, state.preferredAudio, iptvLoad, networkMedia != null, rtsp, bufferSec * 1000, startChoice)
+        createPlayer(context, state.preferredAudio, iptvLoad, stream, rtsp, bufferSec * 1000, startChoice)
     }
 
     val playback = remember { legacy ?: Media3Playback(checkNotNull(exo)) }
@@ -250,14 +257,20 @@ private fun PlayerUiState.Content(
     val capture = remember(exo) { ResumePreview(repo.previews) }
     var fileSession by remember(exo) { mutableLongStateOf(0L) }
     val credits = remember(exo, shareId, smbPath) {
-        if (shareId != null && smbPath != null && smbPath.substringAfterLast('.', "").lowercase() in SmbItem.VIDEO_EXT) {
+        if (temporary != null) CreditsSkip(state.watchedThreshold(), temporary::finish)
+        else if (shareId != null && smbPath != null && smbPath.substringAfterLast('.', "").lowercase() in SmbItem.VIDEO_EXT) {
             CreditsSkip(state.watchedThreshold()) { repo.markWatched(shareId, smbPath) }
         } else null
     }
     fun savePosition() {
         // Pause, Back and disposal must not restore a resume point after skipping credits.
         if (credits?.completed == true) return
-        if (isTv || startChoice || share == null || smbPath == null || fileSession == 0L) return
+        if (isTv || startChoice) return
+        if (temporary != null) {
+            if (temporaryStarted && playback.canSeek && !playback.ended) temporary.save(playback.currentPosition)
+            return
+        }
+        if (share == null || smbPath == null || fileSession == 0L) return
         if (playback.ended) repo.markWatched(shareId, smbPath)
         else {
             val position = playback.currentPosition
@@ -268,7 +281,7 @@ private fun PlayerUiState.Content(
 
     fun exitPlayback() {
         // Freeze the frame before navigation detaches the video surface.
-        if (share != null && !startChoice) {
+        if (filePlayback && !startChoice) {
             playback.pause()
             savePosition()
         }
@@ -364,7 +377,7 @@ private fun PlayerUiState.Content(
                 }
                 else -> ProgressiveMediaSource.Factory(ds).createMediaSource(media)
             }
-            if (share != null && resumeAt > 0 && attempt == 1 && state.fileBehavior == FileBehavior.RESUME) {
+            if (filePlayback && resumeAt > 0 && attempt == 1 && state.fileBehavior == FileBehavior.RESUME) {
                 exo.setMediaSource(source, resumeAt)
             } else {
                 exo.setMediaSource(source)
@@ -390,7 +403,10 @@ private fun PlayerUiState.Content(
     }
 
     fun finishFile() {
-        savePosition()
+        if (temporary != null) {
+            temporaryStarted = false
+            temporary.finish()
+        } else savePosition()
         if (queue != null) {
             if (!queue.advance(queueGeneration, 1)) onExit()
             return
@@ -425,6 +441,10 @@ private fun PlayerUiState.Content(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 // A failed open or a cancelled resume dialog is not a new viewing session.
+                if (temporary != null) {
+                    if (isPlaying && !startChoice) temporaryStarted = true
+                    return
+                }
                 if (isPlaying && !startChoice && (share != null ||
                         (networkMedia != null && !rtsp && !exo.isCurrentMediaItemLive))) {
                     fileSession = repo.beginFilePlayback()
@@ -473,7 +493,12 @@ private fun PlayerUiState.Content(
                     started = true
                     reconnects = 0
                 }
-                if (state == Player.STATE_READY && startChoice) playback.pause()
+                if (state == Player.STATE_READY && startChoice) {
+                    if (temporary != null && !playback.canSeek) {
+                        startChoice = false
+                        playback.play()
+                    } else playback.pause()
+                }
                 if (state == Player.STATE_ENDED && !isTv) {
                     finishFile()
                 }
@@ -537,7 +562,7 @@ private fun PlayerUiState.Content(
             stopLivePlayback()
         }
     }
-    val smbRemote = !phone && shareId != null && smbPath != null
+    val smbRemote = !phone && filePlayback
     var focusPlayOnOpen by remember(shareId, smbPath) { mutableStateOf(false) }
 
     fun dismissControls() {
@@ -624,7 +649,7 @@ private fun PlayerUiState.Content(
 
     LaunchedEffect(attempt, stoppedForStandby, isTv && playing) {
         if (attempt == 0 || stoppedForStandby) return@LaunchedEffect
-        if (networkMedia != null) {
+        if (stream) {
             delay(20_000L)
             if (!stoppedForStandby && !started && playback.playWhenReady && error.isBlank()) {
                 playback.stop()
@@ -670,7 +695,7 @@ private fun PlayerUiState.Content(
     fun switchFile(path: String, forward: Boolean) {
         if (switchingFile || startChoice) return
         switchingFile = true
-        if (forward && fileSession != 0L) credits?.onNext(playback.currentPosition, playback.duration)
+        if (forward && (fileSession != 0L || temporaryStarted)) credits?.onNext(playback.currentPosition, playback.duration)
         pendingSkip = null
         playback.pause()
         savePosition()
@@ -687,7 +712,7 @@ private fun PlayerUiState.Content(
     }
 
     fun seekFile(fromMs: Long, targetMs: Long, fast: Boolean = true) {
-        if (fileSession != 0L) credits?.onSeek(fromMs, targetMs, playback.duration)
+        if (fileSession != 0L || temporaryStarted) credits?.onSeek(fromMs, targetMs, playback.duration)
         playback.seekTo(targetMs, fast = fast)
     }
 
@@ -937,7 +962,7 @@ private fun PlayerUiState.Content(
 
         if (startChoice && !isTv) {
             ResumeDialog(
-                title = smbPath?.substringAfterLast('/').orEmpty(),
+                title = networkMedia?.title ?: smbPath?.substringAfterLast('/').orEmpty(),
                 positionMs = resumeAt,
                 durationMs = durationMs,
                 onResume = {
@@ -948,7 +973,7 @@ private fun PlayerUiState.Content(
                 },
                 onRestart = {
                     startChoice = false
-                    repo.clearResume(shareId, smbPath)
+                    if (temporary != null) temporary.restart() else repo.clearResume(shareId, smbPath)
                     playback.seekTo(0)
                     playback.play()
                     overlay = PlayerOverlay.STARTUP

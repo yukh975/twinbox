@@ -15,8 +15,12 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
+import net.yukh.twinbox.data.photoDate
 import net.yukh.twinbox.data.uniqueName
 
 internal const val PAIR_SITE = "https://twinbox.yukh.net/photos/"
@@ -25,7 +29,6 @@ private val json = Json { ignoreUnknownKeys = true }
 private fun String.encoded() = URLEncoder.encode(this, "UTF-8").replace("+", "%20")
 private fun JsonObject.string(name: String) = (get(name) as? JsonPrimitive)?.contentOrNull.orEmpty()
 private fun String.secondsMs() = removeSuffix("s").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }?.let { (it * 1000).toLong() }
-private fun now() = System.nanoTime() / 1_000_000L
 internal class Expired : IOException()
 internal class PickerError(val status: Int) : IOException()
 
@@ -50,7 +53,12 @@ internal class PairCode(private val write: String) {
     fun clear() = key.fill(0)
 }
 
-internal class PickedFile(val name: String, val url: String, val video: Boolean, val created: Long, val ready: Boolean)
+internal class PickedFile(
+    val name: String, val url: String, val video: Boolean, val created: Long, val ready: Boolean,
+    val width: Int? = null, val height: Int? = null, val camera: String? = null,
+) {
+    val taken get() = photoDate(created)
+}
 
 internal fun googleMedia(uri: URI): Boolean {
     val host = uri.host?.lowercase() ?: return false
@@ -69,9 +77,13 @@ internal fun pickedFile(row: JsonObject, names: MutableSet<String>): PickedFile?
     if (!runCatching { googleMedia(URI(uri)) }.getOrDefault(false)) return null
     val label = media.string("filename").replace(Regex("[\\p{Cntrl}]"), "_").trim().take(220)
     val name = uniqueName(label.ifBlank { if (video) "video.mp4" else "photo.jpg" }, names)
-    val status = media["mediaFileMetadata"]?.jsonObject?.get("videoMetadata")?.jsonObject?.string("processingStatus")
+    val metadata = media["mediaFileMetadata"] as? JsonObject
+    val status = (metadata?.get("videoMetadata") as? JsonObject)?.string("processingStatus")
+    fun dimension(field: String) = metadata?.string(field)?.toIntOrNull()?.takeIf { it > 0 }
+    val camera = metadata?.string("cameraModel")?.trim()?.take(120)?.ifEmpty { null }
     val date = runCatching { Instant.parse(row.string("createTime")).toEpochMilli() }.getOrDefault(0L)
-    return PickedFile(name, uri, video, date, !video || status.isNullOrEmpty() || status == "READY")
+    return PickedFile(name, uri, video, date, !video || status.isNullOrEmpty() || status == "READY",
+        dimension("width"), dimension("height"), camera)
 }
 
 private fun request(url: String, method: String, bearer: String?, range: String? = null): HttpURLConnection {
@@ -115,14 +127,23 @@ internal class PhotosPicker(
     private val transport: (String, String?, String) -> ByteArray = ::fetch,
     private val connect: (String, String, String?, String?) -> HttpURLConnection = ::request,
     private val wait: suspend (Long) -> Unit = { delay(it) },
+    private val now: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private var read = ""
     private var session = ""
     @Volatile private var token = ""
-    private var expiry = 0L
+    @Volatile private var expiry = 0L
     private var key: PairCode? = null
     private val streams = mutableSetOf<InputStream>()
-    val remaining get() = (expiry - now()).coerceAtLeast(0)
+    private val revoked = MutableStateFlow(false)
+    val remaining get() = if (revoked.value) 0L else (expiry - now()).coerceAtLeast(0)
+
+    // A coroutine delay can be suspended while the TV sleeps. Recheck on wake too.
+    fun checkExpiry() { if (remaining == 0L) revoked.value = true }
+
+    suspend fun awaitExpiry() {
+        withTimeoutOrNull(remaining) { revoked.first { it } }
+    }
     private fun get(url: String, auth: String? = token, method: String = "GET") =
         json.parseToJsonElement(transport(url, auth, method).decodeToString()).jsonObject
 
@@ -172,6 +193,7 @@ internal class PhotosPicker(
         var page = ""
         do {
             currentCoroutineContext().ensureActive()
+            if (remaining == 0L) throw Expired()
             require(pages.add(page) && pages.size <= 2000)
             val next = if (page.isBlank()) "" else "&pageToken=" + page.encoded()
             val result = get(API + "mediaItems?sessionId=" + session.encoded() + "&pageSize=100" + next)
@@ -181,6 +203,7 @@ internal class PhotosPicker(
             require(items.size <= 2000)
             page = result.string("nextPageToken")
         } while (page.isNotEmpty())
+        if (remaining == 0L) throw Expired()
         return items
     }
 
@@ -191,6 +214,7 @@ internal class PhotosPicker(
         var uri = URI(url)
         require(googleMedia(uri))
         repeat(4) {
+            if (remaining == 0L || token.isEmpty()) throw Expired()
             val conn = connect(uri.toASCIIString(), "GET", if (it == 0) auth else null, range)
             var accepted = false
             try {
@@ -199,6 +223,7 @@ internal class PhotosPicker(
                     accepted = true
                     return conn
                 }
+                if (it == 0 && status == 401) revoked.value = true
                 if (status !in setOf(301,302,303,307,308)) throw PickerError(status)
                 uri = uri.resolve(conn.getHeaderField("Location"))
                 require(googleMedia(uri) || (uri.scheme == "https" && uri.userInfo == null &&
@@ -230,7 +255,7 @@ internal class PhotosPicker(
                 }
             }
             synchronized(streams) {
-                if (token.isEmpty()) { stream.close(); throw Expired() }
+                if (remaining == 0L || token.isEmpty()) { stream.close(); throw Expired() }
                 streams.add(stream)
             }
             return stream
@@ -240,9 +265,14 @@ internal class PhotosPicker(
     fun close() {
         val auth = token
         token = ""
+        expiry = 0L
+        revoked.value = true
         key?.clear()
+        key = null
+        val pending = read
+        read = ""
         synchronized(streams) { streams.toList() }.forEach { runCatching { it.close() } }
-        if (read.isNotEmpty()) runCatching { transport(PAIR_SITE + "take", read, "DELETE") }
+        if (pending.isNotEmpty()) runCatching { transport(PAIR_SITE + "take", pending, "DELETE") }
         if (auth.isNotEmpty()) runCatching { transport(API + "sessions/" + session.encoded(), auth, "DELETE") }
     }
 }

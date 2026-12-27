@@ -7,6 +7,9 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -14,7 +17,15 @@ import net.yukh.twinbox.smb.SmbClient
 import net.yukh.twinbox.smb.SmbItem
 import org.aomedia.avif.android.AvifDecoder
 
-data class PhotoFile(val share: Share, val item: SmbItem) {
+private val photoTimestamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+internal fun photoDate(ms: Long) = ms.takeIf { it != 0L }?.let {
+    photoTimestamp.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()))
+}
+
+// A scaled cloud rendition may lack the original EXIF and dimensions.
+data class PhotoMetadata(val width: Int?, val height: Int?, val taken: String?, val camera: String?)
+
+data class PhotoFile(val share: Share, val item: SmbItem, val original: PhotoMetadata? = null) {
     val ref get() = PhotoRef(share.id, item.path)
 }
 
@@ -105,13 +116,22 @@ class PhotoStore(
         withContext(Dispatchers.IO) {
             val files = mutableListOf<PhotoFile>()
             val shares = state.shares.associateBy { it.id }
+            // Android's picker already returned the capture date. Opening every cloud
+            // item for EXIF just to sort the selection can download the whole gallery.
+            val captures = mutableMapOf<String, Map<String, Long>>()
+            fun photo(share: Share, item: SmbItem): PhotoFile {
+                if (share.kind != ShareKind.GALLERY) return PhotoFile(share, item)
+                val dates = captures.getOrPut(share.id) { share.picks.associate { it.name to it.takenMs } }
+                val timestamp = photoDate(dates[item.name] ?: 0L)
+                return PhotoFile(share, item, timestamp?.let { PhotoMetadata(null, null, it, null) })
+            }
             if (album != null) {
                 for ((dir, refs) in album.groupBy { PhotoRef(it.shareId, it.folder) }) {
                     ensureActive()
                     val share = shares[dir.shareId] ?: continue
                     val names = refs.map { it.path }.toSet()
                     val entries = tryPhoto { listing(share, dir.path) } ?: continue
-                    entries.filter { it.isPhoto && it.path in names }.mapTo(files) { PhotoFile(share, it) }
+                    entries.filter { it.isPhoto && it.path in names }.mapTo(files) { photo(share, it) }
                 }
             } else if (folder != null) {
                 shares[folder.shareId]?.let { share ->
@@ -124,7 +144,7 @@ class PhotoStore(
                         if (!seen.add(path)) continue
                         val entries = tryPhoto { listing(share, path) } ?: continue
                         for (item in entries) {
-                            if (item.isPhoto) files.add(PhotoFile(share, item))
+                            if (item.isPhoto) files.add(photo(share, item))
                             if (recursive && item.isDir && item.path.length < 4096) pending.add(item.path)
                         }
                     }
@@ -135,7 +155,11 @@ class PhotoStore(
                 PhotoOrder.NAME -> files.sortedWith(name)
                 PhotoOrder.MODIFIED -> files.sortedWith(compareBy<PhotoFile> { it.item.mtime }.then(name))
                 PhotoOrder.TAKEN -> {
-                    val dates = files.associateWith { ensureActive(); tryPhoto { stream(it).use { input -> taken(exif(input)) } } }
+                    val dates = files.associateWith { file ->
+                        ensureActive()
+                        val date = file.original?.taken ?: tryPhoto { stream(file).use { taken(exif(it)) } }
+                        date?.replace('-', ':') // Compare ISO and EXIF dates in the same format.
+                    }
                     files.sortedWith(compareBy<PhotoFile> { dates[it] ?: "\uffff" }.then(name))
                 }
             }
@@ -205,8 +229,13 @@ class PhotoStore(
                 }
                 val image = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
                 val swap = rotated % 180 != 0
-                PhotoFrame(file, image, if (swap) h else w, if (swap) w else h, taken(meta),
-                    meta?.getAttribute(ExifInterface.TAG_MODEL))
+                val original = file.original
+                val dimensions = original?.takeIf { it.width != null && it.height != null }
+                PhotoFrame(file, image,
+                    dimensions?.width ?: (if (swap) h else w),
+                    dimensions?.height ?: (if (swap) w else h),
+                    original?.taken ?: taken(meta),
+                    original?.camera ?: meta?.getAttribute(ExifInterface.TAG_MODEL))
             }
         }
     }

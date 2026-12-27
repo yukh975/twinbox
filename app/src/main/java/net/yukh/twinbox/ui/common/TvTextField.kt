@@ -35,6 +35,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -73,6 +76,7 @@ fun TvTextField(
     val tv = isTvDevice()
     val ambient = LocalAmbient.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
     val focusManager = LocalFocusManager.current
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
@@ -127,7 +131,10 @@ fun TvTextField(
                 .wakeFocus(if (editing) ({
                     editing = true
                     field = field.copy(selection = TextRange(selection.start.coerceAtMost(field.text.length), selection.end.coerceAtMost(field.text.length)))
-                    keyboard?.show()
+                    // Leave the existing IME session alone if Android kept it across the dream.
+                    if (ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) != true) {
+                        keyboard?.show()
+                    }
                 }) else null)
                 .onFocusChanged {
                     if (!it.isFocused && ambient?.sleeping != true && ambient?.restoring != true) editing = false

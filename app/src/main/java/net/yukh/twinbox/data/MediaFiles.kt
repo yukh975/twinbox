@@ -162,13 +162,14 @@ class MediaFiles(private val context: Context) {
                 fun column(key: String) = it.getColumnIndex(key).takeIf { i -> i >= 0 && !it.isNull(i) }
                 val label = column(OpenableColumns.DISPLAY_NAME)?.let(it::getString)?.takeIf(String::isNotBlank) ?: "media"
                 fun number(key: String) = column(key)?.let(it::getLong)
+                val captured = number(MediaStore.MediaColumns.DATE_TAKEN) ?: previous?.takenMs ?: 0L
                 val modified = number(Document.COLUMN_LAST_MODIFIED)
                     ?: number(MediaStore.MediaColumns.DATE_MODIFIED)?.times(1000)
-                    ?: number(MediaStore.MediaColumns.DATE_TAKEN) ?: previous?.modified ?: 0
+                    ?: captured.takeIf { it != 0L } ?: previous?.modified ?: 0
                 val name = previous?.name ?: uniqueName(mediaName(label, resolver.getType(uri).orEmpty()), names)
                 val item = SmbItem(name, name, false)
                 require(item.isPhoto || item.isVideo)
-                LocalPick(uri.toString(), name, number(OpenableColumns.SIZE) ?: 0, modified)
+                LocalPick(uri.toString(), name, number(OpenableColumns.SIZE) ?: 0, modified, captured)
             } ?: throw FileNotFoundException()
             picks[pick.uri] = pick
         }

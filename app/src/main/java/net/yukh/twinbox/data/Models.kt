@@ -173,7 +173,7 @@ data class Share(
 }
 
 @Serializable
-data class LocalPick(val uri: String, val name: String, val size: Long, val modified: Long = 0)
+data class LocalPick(val uri: String, val name: String, val size: Long, val modified: Long = 0, val takenMs: Long = 0)
 
 internal fun AppState.dropSources(ids: Set<String>): AppState {
     if (ids.isEmpty()) return this

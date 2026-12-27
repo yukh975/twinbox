@@ -7,7 +7,7 @@
 适用于 Android TV 和安卓手机的轻量级 IPTV、SMB 和 DLNA 播放器。
 
 安卓应用、照片配对服务和云备份服务的源代码均采用 [Apache 2.0](LICENSE) 许可证。
-本仓库包含 Twinbox **26.12.26.137** 的源代码。
+本仓库包含 Twinbox **26.12.27.141** 的源代码。
 
 - IPTV：通过 M3U、Xtream 或服务提供商的 `get.php` 链接添加播放列表。
   支持频道分组、频道编号、台标和 XMLTV 节目单。
@@ -38,6 +38,16 @@
 
 设置分为六个部分，可以单独重置各组设置。返回主页或设置时，会恢复之前选中的卡片和滚动位置。
 
+在 Android TV 上打开从 Google 相册中选择的内容，可切换为网格视图、排序、播放幻灯片或依次播放视频。电视唤醒后，Twinbox 会检查所选内容是否仍可访问。手机会优先使用拍摄日期排序。
+
+## 更新提醒
+
+有新版本时，“关于”图标会闪烁绿光。打开“关于”→“检查更新”即可手动检查。还可以设置检查间隔、查看上次成功检查的时间并打开 Google Play。Twinbox 不会自行安装更新。
+
+在“关于”中，无需浏览器即可查看更新内容、版本记录和隐私政策。还可以复制设备和版本信息，或扫描电视上的二维码打开网站。
+
+如果已获邀参加内部测试，可长按“检查更新”，为本机选择提醒渠道。版本号旁的 INTERNAL 表示已启用内部提醒。切换渠道不会授予 Google Play 测试权限。
+
 ## 开发范围
 
 为了保持 Twinbox 轻量，应用功能范围保持固定。开发工作仅限于修复现有功能中的错误。
@@ -46,7 +56,7 @@
 
 ## 安装
 
-[**下载 APK · 26.12.26.137**](https://github.com/yukh975/twinbox/releases/download/v26.12.26.137/Twinbox-26.12.26.137.apk)
+[**下载 APK · 26.12.27.141**](https://github.com/yukh975/twinbox/releases/download/v26.12.27.141/Twinbox-26.12.27.141.apk)
 
 无需加入测试即可安装由 Google Play 签名的通用 APK。如需手动更新，请从 GitHub 下载新版本。 仅安装 APK 不会加入 Google Play 封闭测试。如需参与测试，请按以下步骤操作。
 
@@ -59,14 +69,16 @@ Twinbox 正在进行 [Google Play 封闭测试](https://twinbox.yukh.net/zh/#alp
 运行以下命令，使用 Google Play 配置构建本地调试版 APK。
 
 ```sh
-./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.26 -PappBuildNumber=137
+./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.27 -PappBuildNumber=141
 ```
 
 如需构建 F-Droid 版本，请参阅[构建说明](docs/fdroid/build.md)。
 
 ## 验证签名
 
-在 Android 11 上通过 Google Play 安装的版本 123 使用的签名证书具有以下 SHA-256 指纹。
+请使用 Android SDK Build Tools 运行以下命令，核对签名证书的 SHA-256 指纹是否与下方一致。GitHub 上的 .sha256 文件用于校验 APK 文件本身。
+
+`apksigner verify --print-certs Twinbox-26.12.27.141.apk`
 
 `aa2198c99f684577363c2c3698e954e7e098e22ff26fed19089c3ef56c1540bf`
 

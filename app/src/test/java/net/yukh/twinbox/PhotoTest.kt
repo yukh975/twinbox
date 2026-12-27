@@ -9,6 +9,21 @@ import org.junit.Test
 import kotlin.random.Random
 
 class PhotoTest {
+    @Test fun sortDevicePickerWithoutOpeningCloudFiles() = kotlinx.coroutines.runBlocking {
+        val old = Json.decodeFromString<LocalPick>("""{"uri":"content://media/a","name":"a.jpg","size":0}""")
+        assertEquals(0L, old.takenMs)
+        val picks = listOf(old.copy(takenMs = 1600000000000L),
+            old.copy(name = "b.jpg", uri = "content://media/b", takenMs = 1500000000000L))
+        val share = Share("test", "gallery", "", kind = ShareKind.GALLERY, picks = picks)
+        val state = AppState(shares = listOf(share), photos = PhotoSettings(order = PhotoOrder.TAKEN))
+        val store = PhotoStore(java.io.File("."), { _, _ ->
+            picks.map { SmbItem(it.name, it.name, false) }
+        }) { throw AssertionError("opened a cloud item to sort it") }
+        val sorted = store.collect(state, PhotoRef("test", ""), null, false)
+        assertEquals(listOf("b.jpg", "a.jpg"), sorted.map { it.item.path })
+        assertTrue(sorted.all { it.original?.taken != null })
+    }
+
     @Test fun photosAreNotMovieQueueItems() {
         for (ext in listOf("JPG","jpeg","png","bmp","WebP","heic","HEIF","avif","gif")) {
             val item = SmbItem("a.$ext", "dir/a.$ext", false)

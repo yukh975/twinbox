@@ -4,6 +4,13 @@
 
 [README](README.md)
 
+## 26.12.27.141 — Google Photos, update alerts and version history
+
+- On TV, browse your Google Photos selection in a grid, sort photos, start a slideshow or play videos in sequence. Twinbox checks access after wake-up and avoids reopening the keyboard. On phones, sorting uses capture dates when available. Older videos start without loading subtitle fonts.
+- Read what’s new, version history and the privacy policy in Twinbox. Check for updates manually, see the last successful check and choose how often to check. Twinbox retries when the connection returns. A pulsing green About icon marks a new version. Open Google Play or use the fallback link or TV QR code. See the installed version on Home, copy device and version details or scan the website QR code.
+- In About, long-press Check for updates to choose which releases this device checks for. A short press checks for updates as usual. The INTERNAL label appears when internal notifications are enabled. We removed the build type and signing key from About and made the Close button under QR codes smaller and centered.
+- In About, the installed version and the INTERNAL label now stay together above the scrolling list, even when an update is available and the Google Play button takes focus.
+
 ## 26.12.26.137 — Photos, folder playback and TV navigation
 
 - Browse SMB photos in a grid or list, zoom, rotate and create albums. Slideshows support music, transitions, a timer and photo frame mode. Reset individual settings sections. In SMB video, press OK twice to pause. Added built-in playback for AVI, RM, RAM, WMV and MPG/MPEG.

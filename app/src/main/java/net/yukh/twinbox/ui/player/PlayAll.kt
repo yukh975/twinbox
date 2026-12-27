@@ -80,6 +80,17 @@ internal fun QueueDialog(queue: VideoQueue, close: () -> Unit) {
 }
 
 @Composable
+internal fun StartSelectionVideos(paths: List<String>, close: () -> Unit, start: (VideoQueue) -> Unit) {
+    var shuffle by remember { mutableStateOf(false) }
+    var loop by remember { mutableStateOf(false) }
+    PhotoDialog(appText(R.string.video_all), close) { focus ->
+        VideoOptions(shuffle, loop) { random, repeat -> shuffle = random; loop = repeat }
+        PillButton(appText(R.string.play), { start(VideoQueue("picker", paths, shuffle, loop)) },
+            focusRequester = focus)
+    }
+}
+
+@Composable
 internal fun StartVideos(
     share: Share, folder: String, order: SmbOrder,
     listing: suspend (Share, String) -> List<SmbItem>,

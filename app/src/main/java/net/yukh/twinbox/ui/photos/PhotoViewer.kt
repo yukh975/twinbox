@@ -65,6 +65,7 @@ private class Transform {
 @Composable
 internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
                          store: PhotoStore = repo.photoStore, temporary: List<PhotoFile>? = null,
+                         onDisplayed: (PhotoRef) -> Unit = {},
                          exit: () -> Unit) {
     val state = remember(request) { repo.state.value }
     val p = state.photos
@@ -160,6 +161,7 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
                 frame = result
                 position = d.position
                 ready = true
+                onDisplayed(file.ref)
                 if (temporary == null) withContext(Dispatchers.IO) { repo.rememberPhoto(file.ref) }
                 var next = d.next()
                 while (next != null && next != file) {
@@ -280,7 +282,7 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
                 .padding(16.dp).background(shade).padding(6.dp), color = Color.White)
             if (info) {
                 val details = listOfNotNull(current.file.item.name, "${current.width} × ${current.height}",
-                    android.text.format.Formatter.formatFileSize(context, current.file.item.size),
+                    current.file.item.size.takeIf { it > 0 }?.let { android.text.format.Formatter.formatFileSize(context, it) },
                     current.taken, current.camera)
                 Text(details.joinToString("\n"), Modifier.align(Alignment.Center).padding(24.dp)
                     .background(shade).padding(16.dp), color = Color.White)

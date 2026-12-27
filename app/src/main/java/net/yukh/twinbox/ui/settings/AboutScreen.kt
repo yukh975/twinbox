@@ -1,6 +1,8 @@
 package net.yukh.twinbox.ui.settings
 
 import net.yukh.twinbox.ui.common.AmbientDialogKeys
+import net.yukh.twinbox.update.NoticeCheck
+import net.yukh.twinbox.update.ReleaseNotice
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,33 +34,40 @@ import net.yukh.twinbox.ui.common.AutoFocus
 import net.yukh.twinbox.ui.common.PillButton
 import net.yukh.twinbox.ui.common.QrView
 import net.yukh.twinbox.ui.common.ScreenScaffold
-import net.yukh.twinbox.ui.common.isTvDevice
 import net.yukh.twinbox.ui.common.screenContentPad
-import net.yukh.twinbox.ui.theme.TextDim
 import net.yukh.twinbox.ui.theme.TextMain
-import net.yukh.twinbox.update.UpdateChecker
 import net.yukh.twinbox.update.UpdateConfig
 
 @Composable
-fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Unit) {
+fun AboutScreen(
+    repo: AppRepo,
+    release: ReleaseNotice?,
+    checkRelease: suspend () -> NoticeCheck,
+    notices: net.yukh.twinbox.update.ReleaseNotices? = null,
+    onCheckUpdates: () -> Unit,
+) {
+    if (BuildConfig.GOOGLE_PLAY) {
+        PlayAboutScreen(release, checkRelease, notices)
+        return
+    }
     val state by repo.state.collectAsStateWithLifecycle()
     val firstFocus = remember { FocusRequester() }
-    val certificate = remember(updater) { updater.installedCertSha256().take(12) }
     val uriHandler = LocalUriHandler.current
     var projectQrUrl by remember { mutableStateOf<String?>(null) }
-    var project by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (BuildConfig.SELF_UPDATE) -1 else 0) }
+    var project by rememberSaveable { mutableStateOf(if (BuildConfig.SELF_UPDATE) -1 else 0) }
     fun openProject(index: Int, url: String) {
         project = index
         try {
             uriHandler.openUri(url)
         } catch (_: IllegalArgumentException) {
             projectQrUrl = url
+        } catch (_: SecurityException) {
+            projectQrUrl = url
         }
     }
 
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val row = when {
-        BuildConfig.GOOGLE_PLAY -> 1
         !BuildConfig.SELF_UPDATE -> project + 2
         project < 0 -> 2
         else -> project + 5
@@ -72,30 +82,9 @@ fun AboutScreen(repo: AppRepo, updater: UpdateChecker, onCheckUpdates: () -> Uni
         ) {
             item {
                 Column(Modifier.padding(horizontal = 18.dp, vertical = 9.dp)) {
-                    Text("Twinbox ${BuildConfig.VERSION_NAME}", fontSize = 17.sp, color = TextMain)
-                    val buildType = stringResource(if (BuildConfig.DEBUG) R.string.about_debug_build else R.string.about_release_build)
-                    Text(
-                        stringResource(R.string.about_build_details, buildType,
-                            if (BuildConfig.GOOGLE_PLAY) BuildConfig.VERSION_CODE.toLong() else BuildConfig.APP_VERSION_CODE, certificate),
-                        fontSize = 12.sp,
-                        color = TextDim,
-                    )
+                    Text("Twinbox ${BuildConfig.VERSION_NAME}",
+                        fontSize = 17.sp, color = TextMain)
                 }
-            }
-
-            if (BuildConfig.GOOGLE_PLAY) {
-                item {
-                    val url = stringResource(R.string.privacy_url)
-                    // Some TV launchers handle VIEW with a toast instead of throwing.
-                    val tv = isTvDevice()
-                    SettingsRow(
-                        title = stringResource(R.string.privacy_policy),
-                        subtitle = url,
-                        focusRequester = firstFocus,
-                        onClick = { if (tv) projectQrUrl = url else openProject(0, url) },
-                    )
-                }
-                return@LazyColumn
             }
 
             if (BuildConfig.SELF_UPDATE) {
