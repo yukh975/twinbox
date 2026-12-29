@@ -27,9 +27,25 @@ import net.yukh.twinbox.ui.common.*
 import net.yukh.twinbox.ui.settings.SettingsRow
 import net.yukh.twinbox.ui.theme.*
 
+enum class PhotoLaunch {
+    STANDARD, FRAME, AUTO_FRAME;
+
+    val isFrame get() = this != STANDARD
+    fun shuffled(settings: PhotoSettings) = if (isFrame) settings.frameShuffle else settings.shuffle
+    fun withShuffle(settings: PhotoSettings, value: Boolean) =
+        if (isFrame) settings.copy(frameShuffle = value) else settings.copy(shuffle = value)
+}
+
 data class PhotoRequest(val folder: PhotoRef? = null, val start: PhotoRef? = null,
                         val albumId: String? = null, val show: Boolean = false, val recursive: Boolean = false,
-                        val automatic: Boolean = false)
+                        val launch: PhotoLaunch = PhotoLaunch.STANDARD)
+
+internal fun AppState.frameRequest(automatic: Boolean = false): PhotoRequest? {
+    if (automatic && !photos.autoFrame) return null
+    val folder = frameFolder() ?: return null
+    val launch = if (automatic) PhotoLaunch.AUTO_FRAME else PhotoLaunch.FRAME
+    return PhotoRequest(folder, show = true, recursive = photos.recursive, launch = launch)
+}
 
 @Composable
 internal fun PhotoDialog(title: String, close: () -> Unit, dismissLabel: Int = R.string.cancel, content: @Composable ColumnScope.(FocusRequester) -> Unit) {
@@ -70,27 +86,23 @@ internal fun PhotoTile(store: PhotoStore, file: PhotoFile, grid: Boolean, cacheM
 
 @Composable
 internal fun PhotoActions(
-    repo: AppRepo, folder: PhotoRef, start: PhotoRef?, entries: List<SmbItem>, open: (PhotoRequest) -> Unit,
+    repo: AppRepo, folder: PhotoRef, modifier: Modifier, start: PhotoRef?, entries: List<SmbItem>, open: (PhotoRequest) -> Unit,
 ) {
     val state by repo.state.collectAsStateWithLifecycle()
     val settings = state.photos
     val hasPhotos = remember(entries) { entries.any { it.isPhoto } }
     val hasFolders = remember(entries) { entries.any { it.isDir } }
     var action by remember(folder) { mutableStateOf("") }
-    PillButton(appText(R.string.ph_photos), { action = "menu" })
+    PillButton(appText(R.string.ph_photos), { action = "menu" }, modifier)
     val close = { action = "" }
     when (action) {
         "menu" -> PhotoDialog(appText(R.string.ph_photos), close) { focus ->
-            SettingsRow(appText(if (settings.grid) R.string.ph_list else R.string.ph_grid), focusRequester = focus) {
-                repo.setPhotos(settings.copy(grid = !settings.grid))
-                close()
-            }
-            val last = state.lastPhotos[folder.key]?.takeIf { path -> entries.any { it.isPhoto && it.path == path } }
+            SettingsRow(appText(R.string.ph_show), focusRequester = focus) { action = "start" }
+            val last = state.lastPhoto(folder.key)?.takeIf { path -> entries.any { it.isPhoto && it.path == path } }
             if (last != null) SettingsRow(appText(R.string.ph_last), last.substringAfterLast('/')) {
                 close()
                 open(PhotoRequest(folder, PhotoRef(folder.shareId, last)))
             }
-            SettingsRow(appText(R.string.ph_show)) { action = "start" }
             val favorite = folder.key in state.favorites
             SettingsRow(appText(if (favorite) R.string.remove_from_favorites else R.string.add_to_favorites)) {
                 repo.toggleFavorite(folder.key)
@@ -116,15 +128,20 @@ internal fun SlideOrderRow(shuffle: Boolean, change: (Boolean) -> Unit) {
 
 @Composable
 internal fun StartShow(
-    repo: AppRepo, defaultRecursive: Boolean?, close: () -> Unit, start: (Boolean, Boolean) -> Unit,
+    repo: AppRepo, defaultRecursive: Boolean?, close: () -> Unit,
+    launch: PhotoLaunch = PhotoLaunch.STANDARD, canMix: Boolean = true, start: (Boolean, Boolean) -> Unit,
 ) {
     var deep by remember { mutableStateOf(defaultRecursive == true) }
-    var shuffle by remember { mutableStateOf(repo.state.value.photos.shuffle) }
+    var clips by remember { mutableStateOf(repo.state.value.photos.includeClips) }
+    var sound by remember { mutableStateOf(repo.state.value.photos.clipSound) }
+    var shuffle by remember(launch) { mutableStateOf(launch.shuffled(repo.state.value.photos)) }
     PhotoDialog(appText(R.string.ph_show), close) { focus ->
         SlideOrderRow(shuffle) { shuffle = it }
         if (defaultRecursive != null) SettingsRow(appText(R.string.ph_recursive), checked = deep) { deep = !deep }
+        if (canMix) SettingsRow(appText(R.string.slide_video), checked = clips) { clips = !clips }
+        if (canMix && clips) SettingsRow(appText(R.string.slide_audio), checked = sound) { sound = !sound }
         PillButton(appText(R.string.play), {
-            repo.setPhotos(repo.state.value.photos.copy(shuffle = shuffle))
+            repo.setPhotos(launch.withShuffle(repo.state.value.photos, shuffle).copy(includeClips = clips, clipSound = sound))
             start(deep, shuffle)
         }, focusRequester = focus)
     }
@@ -156,13 +173,16 @@ internal fun Albums(repo: AppRepo, ref: PhotoRef? = null, close: () -> Unit, ope
         if (ref == null && state.photoAlbums.isEmpty()) Text(appText(R.string.ph_album_help), color = TextDim)
         state.photoAlbums.forEachIndexed { i, item ->
             val first = focus.takeIf { ref == null && i == 0 }
+            val label = if (item.id == STARRED_PHOTOS) appText(R.string.favorite_group) else item.name
             if (ref != null) {
-                SettingsRow(item.name, checked = ref in item.photos) { repo.toggleAlbumPhoto(item.id, ref) }
+                SettingsRow(label, checked = ref in item.photos) {
+                    if (item.id == STARRED_PHOTOS) repo.starPhoto(ref) else repo.toggleAlbumPhoto(item.id, ref)
+                }
             } else {
-                SettingsRow(item.name, item.photos.size.toString(), focusRequester = first) {
+                SettingsRow(label, item.photos.size.toString(), focusRequester = first) {
                     if (item.photos.isNotEmpty()) { close(); open(PhotoRequest(albumId = item.id)) }
                 }
-                PillButton(appText(R.string.delete), { remove = item })
+                if (item.id != STARRED_PHOTOS) PillButton(appText(R.string.delete), { remove = item })
             }
         }
     }

@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -129,6 +130,7 @@ fun PhonePlayerChrome(
     onForward: () -> Unit = {},
     onStop: () -> Unit = {},
     onSeek: (Long) -> Unit = {},
+    onJump: (() -> Unit)? = null,
     onLastChannel: (() -> Unit)?,
     onPrevChannel: () -> Unit = {},
     onNextChannel: () -> Unit = {},
@@ -234,7 +236,7 @@ fun PhonePlayerChrome(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             if (!isLive && durationMs > 0) {
-                PhoneSeekBar(positionMs, durationMs, onSeek)
+                PhoneSeekBar(positionMs, durationMs, onSeek, onJump)
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = if (!isLive && durationMs > 0) 4.dp else 0.dp),
@@ -298,7 +300,7 @@ private fun PhoneIconButton(icon: ImageVector, label: String, onClick: () -> Uni
 }
 
 @Composable
-private fun PhoneSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
+private fun PhoneSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, onJump: (() -> Unit)?) {
     var dragging by remember { mutableFloatStateOf(Float.NaN) }
     val shown = if (dragging.isNaN()) positionMs.toFloat() else dragging
     val max = durationMs.toFloat().coerceAtLeast(1f)
@@ -318,9 +320,10 @@ private fun PhoneSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> U
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp),
         )
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text((if (dragging.isNaN()) positionMs else dragging.toLong()).clock(), fontSize = 12.sp, color = TextMain)
             Spacer(Modifier.weight(1f))
+            if (onJump != null) PhoneIconButton(Icons.Filled.Schedule, appText(R.string.jump_time), onJump, 40.dp)
             Text(durationMs.clock(), fontSize = 12.sp, color = TextDim)
         }
     }
@@ -403,6 +406,8 @@ fun FileControls(
     playFocus: FocusRequester,
     timerFocus: FocusRequester,
     queueFocus: FocusRequester? = null,
+    onJump: (() -> Unit)? = null,
+    jumpFocus: FocusRequester? = null,
     viewModeFocus: FocusRequester,
     onPreviousFile: (() -> Unit)?,
     onNextFile: (() -> Unit)?,
@@ -449,6 +454,7 @@ fun FileControls(
             ControlButton(Icons.Filled.Stop, appText(R.string.stop), onStop)
             ControlButton(Icons.Filled.FastForward, appText(R.string.forward), onForward)
             if (onNextFile != null) ControlButton(Icons.Filled.SkipNext, appText(R.string.next), onNextFile)
+            if (onJump != null) ControlButton(Icons.Filled.Schedule, appText(R.string.jump_time), onJump, jumpFocus)
             if (onQueue != null) ControlButton(Icons.AutoMirrored.Filled.PlaylistPlay, appText(R.string.video_queue), onQueue, queueFocus)
             ControlButton(Icons.Filled.Bedtime, appText(R.string.sleep_timer), onTimer, timerFocus)
             ControlButton(Icons.Filled.AspectRatio, appText(R.string.video_view_mode), onViewMode, viewModeFocus)
@@ -530,6 +536,7 @@ fun TrackSwitchBar(
 @Composable
 fun ChannelListOverlay(
     channels: List<TvChannel>,
+    remoteNumbers: IntArray? = null,
     selectedIndex: Int,
     epgNow: (TvChannel) -> String,
     onPick: (TvChannel) -> Unit,
@@ -583,7 +590,7 @@ fun ChannelListOverlay(
                         OverlayRow(
                             title = ch.name,
                             subtitle = epgNow(ch),
-                            number = ch.number?.toString().orEmpty(),
+                            number = (remoteNumbers?.get(i)?.takeIf { it > 0 } ?: ch.number)?.toString().orEmpty(),
                             selected = i == selectedIndex,
                             focusRequester = if (i == selectedIndex || (selectedIndex < 0 && i == 0)) focus else null,
                             onClick = { onPick(ch) },

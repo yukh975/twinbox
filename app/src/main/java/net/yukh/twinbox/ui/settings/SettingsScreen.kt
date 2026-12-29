@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -63,6 +64,14 @@ import net.yukh.twinbox.data.GUIDE_PERIODS
 import net.yukh.twinbox.data.PLAYLIST_PERIODS
 import net.yukh.twinbox.data.RECONNECT_OPTIONS
 import net.yukh.twinbox.data.HomeSection
+import net.yukh.twinbox.data.defaultCards
+import net.yukh.twinbox.data.frameFolder
+import net.yukh.twinbox.data.orderedCards
+import net.yukh.twinbox.data.orderedShelves
+import net.yukh.twinbox.ui.common.PillButton
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Alignment
 import net.yukh.twinbox.data.SmbOrder
 import net.yukh.twinbox.data.iptvBufferSeconds
 import net.yukh.twinbox.data.favoriteFolders
@@ -126,12 +135,17 @@ internal fun SettingsDetail(
         PhotoSettingsScreen(repo, openPhotos)
         return
     }
+    var diagnostics by remember { mutableStateOf(false) }
+    if (diagnostics) Diagnostics(repo.errors) { diagnostics = false }
+    var manageChannels by remember { mutableStateOf(false) }
+    if (manageChannels) ChannelVisibility(repo) { manageChannels = false }
     val language = AppLanguage.current(LocalContext.current)
     val state by repo.state.collectAsStateWithLifecycle()
     val sync by repo.sync.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
     val focus = remember { FocusRequester() }
     val ambient = net.yukh.twinbox.ui.common.LocalAmbient.current
+    val tv = net.yukh.twinbox.ui.common.isTvDevice()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var returnRoute by rememberSaveable(page) { mutableStateOf(page.first) }
     var indexWithoutPlaylists by rememberSaveable { mutableStateOf(0) }
@@ -180,6 +194,12 @@ internal fun SettingsDetail(
                     destination(Routes.LANGUAGE, R.string.app_language, appText(language.labelRes))
                     destination(Routes.START_SECTION, R.string.startup_section, startLabel(state.visibleStart()))
                     item { SettingsRow(appText(R.string.exit_confirm), checked = state.confirmExit) { repo.setConfirmExit(!state.confirmExit) } }
+                    if (tv) item(key = "navigationSounds") {
+                        SettingsRow(appText(R.string.navigation_sounds), checked = state.navigationSounds) {
+                            repo.setNavigationSounds(!state.navigationSounds)
+                        }
+                    }
+                    item { SettingsRow(appText(R.string.diag_page)) { diagnostics = true } }
                     destination(Routes.HOME_SECTIONS, R.string.home_sections)
                     item { GroupReset(repo, SettingsGroup.HOME, appText(R.string.home_title)) }
                 }
@@ -234,6 +254,9 @@ internal fun SettingsDetail(
                             repo.setAutoPlayLast(!state.autoPlayLast)
                         }
                     }
+                    item { PinControl(repo) }
+                    if (state.favoriteChannels.size > 1) destination(Routes.FAVORITE_ORDER, R.string.favorite_order)
+                    item { SettingsRow(appText(R.string.visible_channels)) { manageChannels = true } }
                     destination(Routes.IPTV_OPTIONS, R.string.iptv_options)
                     item { GroupReset(repo, SettingsGroup.IPTV, appText(page.title)) }
                 }
@@ -248,6 +271,15 @@ internal fun SettingsDetail(
                 SettingsPage.PLAYER -> {
                     destination(Routes.APPEARANCE, R.string.player_appearance)
                     destination(Routes.AUDIO_LANGUAGE, R.string.preferred_audio, audioLabel(state.preferredAudio))
+                    destination(Routes.AUDIO_DELAY, R.string.sync_audio, audioDelayLabel(state.audioDelayMs))
+                    item { OptionRow(appText(R.string.speed_file), state.speedPercent, (50..200 step 25).toList(),
+                        { (it / 100f).toString() + "×" }, repo::speed) }
+                    item { OptionRow(appText(R.string.sub_shift), state.subtitleDelayMs, (-5000..5000 step 100).toList(),
+                        { appText(R.string.millis_value, it) }, repo::subtitleDelay) }
+                    item { OptionRow(appText(R.string.seek_short), state.seekStep, listOf(5, 10, 15, 30, 60),
+                        { appText(R.string.seek_seconds_value, it) }, repo::seekStep) }
+                    item { OptionRow(appText(R.string.seek_long), state.bigSeekMinutes, listOf(1, 2, 5, 10, 15),
+                        { appText(R.string.timer_minutes, it) }, repo::bigStep) }
                     item {
                         SettingsRow(appText(R.string.stream_info), checked = state.showStreamInfo) {
                             repo.setStreamInfo(!state.showStreamInfo)
@@ -377,7 +409,14 @@ internal fun sortLabel(order: SmbOrder) = appText(when (order) {
     SmbOrder.NAME -> R.string.sort_name
     SmbOrder.DATE -> R.string.sort_date
     SmbOrder.SIZE -> R.string.sort_size
+    SmbOrder.DATE_ASC -> R.string.sort_modified_asc
+    SmbOrder.TAKEN -> R.string.sort_taken
 })
+
+internal fun audioDelayLabel(ms: Int) = when {
+    ms == 0 -> appText(R.string.sync_default)
+    else -> appText(if (ms < 0) R.string.sync_early else R.string.sync_late, kotlin.math.abs(ms))
+}
 
 internal fun audioLabel(code: String): String = if (code.isBlank()) appText(R.string.player_auto)
     else Locale.forLanguageTag(code).let { it.getDisplayLanguage(it) }
@@ -398,16 +437,102 @@ internal fun <T> ChoiceScreen(title: String, choices: List<T>, current: T, label
 }
 
 @Composable
+internal fun FavoriteOrderScreen(repo: AppRepo) {
+    val state by repo.state.collectAsStateWithLifecycle()
+    val names = remember(state.favoriteChannels) { state.favoriteChannels.distinct() }
+    val focus = remember { FocusRequester() }
+    AutoFocus(focus)
+    ScreenScaffold(appText(R.string.favorite_order), showBack = true) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad())) {
+            items(names.size, key = { names[it] }) { index ->
+                val name = names[index]
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${index + 1}. $name", color = TextMain, modifier = Modifier.weight(1f))
+                    MoveButtons(name, index, names.size, focus.takeIf { index == 0 }) { repo.moveFavorite(name, it) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoveButtons(label: String, index: Int, count: Int, first: FocusRequester? = null, move: (Int) -> Unit) {
+    for (delta in listOf(-1, 1)) {
+        val description = appText(if (delta < 0) R.string.move_earlier else R.string.move_later, label)
+        PillButton(if (delta < 0) "↑" else "↓", { move(delta) },
+            modifier = Modifier.semantics { contentDescription = description },
+            focusRequester = first.takeIf { delta == 1 },
+            enabled = index + delta in 0 until count)
+    }
+}
+
+@Composable
 internal fun HomeSectionsScreen(repo: AppRepo) {
     val state by repo.state.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
     AutoFocus(focus)
+    val tv = net.yukh.twinbox.ui.common.isTvDevice()
     ScreenScaffold(appText(R.string.home_sections), showBack = true) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = screenContentPad())) {
-            items(HomeSection.entries) { section ->
+            item {
+                SettingsRow(appText(R.string.reduce_motion), checked = state.reduceMotion, focusRequester = focus) {
+                    repo.reduceMotion(!state.reduceMotion)
+                }
+            }
+            item { OptionRow(appText(R.string.continue_count), state.continueCount,
+                listOf(1, 3, 5, 10), { it.toString() }, repo::continueCount) }
+            item { OptionRow(appText(R.string.card_size), state.cardSize, listOf(80, 100, 125),
+                { appText(when (it) { 80 -> R.string.small_card; 125 -> R.string.large_card; else -> R.string.regular_card }) },
+                repo::cardSize) }
+            item { SettingsRow(appText(R.string.card_captions), checked = state.cardCaptions) { repo.captions(!state.cardCaptions) } }
+            item { OptionRow(appText(R.string.ui_scale), state.interfaceScale, listOf(85, 100, 115, 130),
+                { "$it%" }, repo::interfaceScale) }
+            if (tv) item {
+                SettingsRow(appText(R.string.home_clock), checked = state.showClock) { repo.showClock(!state.showClock) }
+            }
+            val cards = defaultCards.orderedCards(state.homeOrder) { it }
+            items(cards, key = { it }) { id ->
+                val section = when (id) {
+                    "tv" -> HomeSection.IPTV
+                    "guide" -> HomeSection.GUIDE
+                    "files" -> HomeSection.SMB
+                    "device" -> HomeSection.DEVICE
+                    "frame" -> HomeSection.FRAME
+                    "dlna" -> HomeSection.DLNA
+                    "link" -> HomeSection.LINK
+                    else -> null
+                }
+                val label = when (id) {
+                    "settings" -> appText(R.string.settings)
+                    "about" -> appText(R.string.about_app_title)
+                    else -> startLabel(section)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        if (section == null) Text(label, color = TextMain, modifier = Modifier.padding(18.dp))
+                        else {
+                            val hint = if (section == HomeSection.FRAME && state.frameFolder() == null)
+                                appText(R.string.ph_settings) + " → " + appText(R.string.ph_frame_folder)
+                            else ""
+                            SettingsRow(label, hint, checked = section !in state.hiddenSections) { repo.toggleSection(section) }
+                        }
+                    }
+                    MoveButtons(label, cards.indexOf(id), cards.size) { repo.moveCard(id, it) }
+                }
+            }
+            val shelves = state.orderedShelves()
+            item { Text(appText(R.string.home_shelves), color = TextDim, modifier = Modifier.padding(18.dp)) }
+            items(shelves, key = { it.name }) { section ->
                 val label = startLabel(section)
-                SettingsRow(label, checked = section !in state.hiddenSections,
-                    focusRequester = focus.takeIf { section == HomeSection.IPTV }) { repo.toggleSection(section) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        SettingsRow(label, checked = section !in state.hiddenSections) { repo.toggleSection(section) }
+                    }
+                    MoveButtons(label, shelves.indexOf(section), shelves.size) { repo.moveShelf(section, it) }
+                }
             }
             item { GroupReset(repo, SettingsGroup.SECTIONS, appText(R.string.home_sections)) }
         }
@@ -427,6 +552,13 @@ internal fun StorageScreen(repo: AppRepo) {
         if (armed != null) {
             delay(4_000)
             armed = null
+        }
+    }
+    val history by repo.state.collectAsStateWithLifecycle()
+    LaunchedEffect(history.recentChannels.size, history.resume.size, history.watched.size) {
+        if (usage != null && pending == null) {
+            usage = repo.storageUsage()
+            message = ""
         }
     }
     LaunchedEffect(pending) {
@@ -454,6 +586,8 @@ internal fun StorageScreen(repo: AppRepo) {
                     StorageItem.GUIDE -> R.string.guide_cache
                     StorageItem.LOGOS -> R.string.logos_cache
                     StorageItem.SMB -> R.string.metadata_cache
+                    StorageItem.THUMBNAILS -> R.string.thumbnail_usage
+                    StorageItem.PREVIEW -> R.string.resume_usage
                     StorageItem.CHANNEL_HISTORY -> R.string.clear_tv
                     StorageItem.FILE_HISTORY -> R.string.clear_smb
                 }
@@ -534,6 +668,7 @@ internal fun startLabel(section: HomeSection?) = when (section) {
     HomeSection.IPTV -> appText(R.string.television)
     HomeSection.GUIDE -> appText(R.string.tv_guide)
     HomeSection.DEVICE -> appText(R.string.device_media)
+    HomeSection.FRAME -> appText(R.string.ph_home_frame)
     HomeSection.SMB -> appText(R.string.smb_shares)
     HomeSection.DLNA -> "DLNA / UPnP"
     HomeSection.LINK -> appText(R.string.open_network_link)

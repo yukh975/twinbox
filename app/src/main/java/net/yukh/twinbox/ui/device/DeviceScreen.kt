@@ -104,6 +104,16 @@ internal fun DeviceScreen(repo: AppRepo, onGoogle: () -> Unit, open: (String) ->
                     pick { context.startActivity(cloudSettings) }
                 }
             }
+            if (tv) SettingsRow(appText(R.string.usb_source), appText(R.string.usb_help)) {
+                pick {
+                    val volume = context.getSystemService(android.os.storage.StorageManager::class.java)
+                        ?.storageVolumes?.firstOrNull { it.isRemovable && it.state in setOf(
+                            android.os.Environment.MEDIA_MOUNTED, android.os.Environment.MEDIA_MOUNTED_READ_ONLY) }
+                    val initial = volume?.uuid?.let { android.provider.DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents", "$it:") }
+                    directory.launch(initial)
+                }
+            }
             SettingsRow(appText(R.string.device_folder), appText(R.string.device_folder_hint)) {
                 pick { directory.launch(null) }
             }

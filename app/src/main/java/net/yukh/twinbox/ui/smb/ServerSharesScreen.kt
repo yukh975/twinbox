@@ -102,7 +102,7 @@ fun ServerSharesScreen(
                 HeaderBackButton()
                 Text(server.name.ifBlank { server.host }, fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
             }
-            Text(appText(R.string.smb_1_s_2_s, server.host, server.user.ifBlank { appText(R.string.guest) }), fontSize = 14.sp, color = TextDim)
+            Text(appText(R.string.smb_1_s_2_s, if ("://" in server.host) server.host else "smb://${server.host}", server.user.ifBlank { appText(R.string.guest) }), fontSize = 14.sp, color = TextDim)
             Spacer(Modifier.height(10.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

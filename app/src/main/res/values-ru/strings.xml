@@ -47,7 +47,7 @@
     <string name="cloud_backup_code_or_file">Облако по коду или файл</string>
     <string name="cloud_backup_deleted">Копия удалена из облака.</string>
     <string name="cloud_storage_is_full_save_the">Облако заполнено. Сохраните копию в файл.</string>
-    <string name="cloud_yukh_net_stores_the_encrypted">Облако cloud.yukh.net хранит зашифрованную копию 14 дней. Любой, кто знает код, может восстановить или удалить её.</string>
+    <string name="backup_storage_hint">Twinbox хранит зашифрованную копию на %1$s в течение 14 дней. Любой, кто знает код, может восстановить или удалить её.</string>
     <string name="connect">войти</string>
     <string name="connected_no_shared_folders_found">Подключено. Сетевые папки не найдены</string>
     <string name="connecting_to_1_s">Подключаюсь к %1$s…</string>
@@ -141,7 +141,7 @@
     <string name="name_optional">Название (необязательно)</string>
     <string name="navigate">навигация</string>
     <string name="network">Сеть</string>
-    <string name="new_smb_server">Новый SMB-сервер</string>
+    <string name="new_smb_server">Новый сетевой сервер</string>
     <string name="next">Следующая</string>
     <string name="no_app_is_available_to_save">На устройстве нет приложения для сохранения файлов.</string>
     <string name="no_channels">нет каналов</string>
@@ -237,9 +237,9 @@
     <string name="shares">" · Сетевых папок: "</string>
     <string name="shares_found">Подключено. Найдено сетевых папок: %1$d</string>
     <string name="showing_saved_guide_1_s">показана сохранённая программа · %1$s</string>
-    <string name="smb_1_s_2_s">smb://%1$s · %2$s</string>
+    <string name="smb_1_s_2_s">%1$s · %2$s</string>
     <string name="smb_file_buffer">Буфер воспроизведения файлов</string>
-    <string name="smb_server_address_username_and_password">SMB: адрес сервера, логин и пароль</string>
+    <string name="smb_server_address_username_and_password">SMB · WebDAV · FTP · SFTP</string>
     <string name="smb_shares">Сеть и файлы</string>
     <string name="stop">Стоп</string>
     <string name="stopped_at_1_s_2_s">остановлено на %1$s · %2$s</string>

@@ -40,8 +40,12 @@ private val type = Typography(
 )
 
 @Composable
-fun TwinboxTheme(content: @Composable () -> Unit) {
+fun TwinboxTheme(scale: Int = 100, content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, typography = type) {
-        net.yukh.twinbox.ui.common.TvFocusTheme { content() }
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+            androidx.compose.ui.unit.Density(density.density, density.fontScale * scale.coerceIn(85, 130) / 100f)) {
+            net.yukh.twinbox.ui.common.TvFocusTheme { content() }
+        }
     }
 }

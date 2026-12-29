@@ -1,4 +1,13 @@
 package net.yukh.twinbox.ui.iptv
+import net.yukh.twinbox.iptv.archive
+import net.yukh.twinbox.net.NetworkMedia
+import net.yukh.twinbox.ui.settings.SettingsRow
+import net.yukh.twinbox.ui.common.TvTextField
+import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.lazy.items
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+
 
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
@@ -31,7 +40,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
+import net.yukh.twinbox.iptv.Reminders
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,7 +109,7 @@ private const val HALF_HOUR = 30 * 60_000L
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
+fun GuideScreen(repo: AppRepo, onArchive: (NetworkMedia) -> Unit, onPlay: (TvChannel) -> Unit) {
     val channels by repo.channels.collectAsStateWithLifecycle()
     val epg by repo.epg.collectAsStateWithLifecycle()
     val sync by repo.sync.collectAsStateWithLifecycle()
@@ -117,11 +133,15 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
     var inFilter by remember { mutableStateOf(false) }
     val visible = remember(channels, favoritesOnly, state.favoriteChannels) {
         val favoriteNames = state.favoriteChannels.toSet()
-        val (favorites, others) = channels.filterNot { it.isAdult() }.partition { it.name in favoriteNames }
+        val favorites = channelsInGroup(channels, FAVORITE_CHANNELS, state.favoriteChannels, emptyList())
+        val others = channels.filterNot { it.isAdult() || it.name in favoriteNames }
         if (favoritesOnly) favorites else favorites + others
     }
     LaunchedEffect(visible) {
-        if (visible.isEmpty()) return@LaunchedEffect
+        if (visible.isEmpty()) {
+            if (favoritesOnly || channels.isNotEmpty()) inFilter = true
+            return@LaunchedEffect
+        }
         if (visible.none { it.id == focusId }) focusId = visible.first().id
     }
     val focused = visible.firstOrNull { it.id == focusId }
@@ -129,6 +149,10 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
     val program = focusedSchedule.at(cursor)
     val cellFocus = remember { FocusRequester() }
     val filterFocus = remember { FocusRequester() }
+    val searchFocus = remember { FocusRequester() }
+    var searchTab by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+
     val listState = rememberLazyListState()
 
     fun show(at: Long) {
@@ -138,19 +162,77 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
         }
     }
 
-    LaunchedEffect(focusId, cursor, inFilter, visible) {
-        if (visible.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(focusId, cursor, inFilter, visible, searchTab, searching) {
+        if (searching) return@LaunchedEffect
+        if (inFilter && searchTab) {
+            searchFocus.requestWhenReady()
+            return@LaunchedEffect
+        }
         if (inFilter) {
             filterFocus.requestWhenReady()
             return@LaunchedEffect
         }
+        if (visible.isEmpty()) return@LaunchedEffect
         val index = visible.indexOfFirst { it.id == focusId }.coerceAtLeast(0)
         if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
         cellFocus.requestWhenReady()
     }
 
+    var upcoming by remember { mutableStateOf<Pair<TvChannel, Program>?>(null) }
+    upcoming?.let { (ch, row) ->
+        net.yukh.twinbox.iptv.ReminderDialog(
+            Reminders.find(ch, row) ?: net.yukh.twinbox.iptv.Reminder(ch, row),
+            { upcoming = null }, { onPlay(ch) })
+    }
+    val reminderAction = when {
+        program == null || focused == null || program.start <= now -> null
+        Reminders.find(focused, program) != null -> R.string.epg_reminder
+        else -> R.string.epg_remind
+    }
     fun playFocused() {
-        focused?.let(onPlay)
+        val ch = focused ?: return
+        if (program != null && program.start > System.currentTimeMillis()) {
+            upcoming = ch to program
+            return
+        }
+        val url = ch.archive(program, System.currentTimeMillis())
+        if (url != null && program != null) onArchive(NetworkMedia(url, program.title)) else onPlay(ch)
+    }
+
+    if (searching) Dialog(onDismissRequest = { searching = false }) {
+        var query by remember { mutableStateOf("") }
+        var matches by remember { mutableStateOf<List<Pair<TvChannel, Program>>?>(null) }
+        LaunchedEffect(query, epg, channels) {
+            matches = null
+            val text = query.trim()
+            if (text.isEmpty()) return@LaunchedEffect
+            delay(250)
+            matches = withContext(Dispatchers.Default) {
+                channels.asSequence().filterNot { it.isAdult() }.flatMap { ch ->
+                    epg.schedule(M3u.epgKeys(ch)).asSequence().filter { it.title.contains(text, true) }
+                        .map { ch to it }
+                }.toList().sortedBy { it.second.start }
+            }
+        }
+        Column(Modifier.fillMaxWidth().background(Bg).padding(12.dp)) {
+            TvTextField(query, { query = it }, appText(R.string.guide_lookup), Modifier.fillMaxWidth(), autoFocus = tv)
+            PillButton(appText(R.string.close), { searching = false })
+            if (matches?.isEmpty() == true) Text(appText(R.string.no_results), color = TextDim)
+            LazyColumn(Modifier.weight(1f, false)) {
+                items(matches.orEmpty()) { (ch, row) ->
+                    val replay = if (ch.archive(row, now) != null) " · " + appText(R.string.guide_replay) else ""
+                    val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(java.util.Date(row.start))
+                    SettingsRow(row.title, "${ch.name} · $day ${row.start.hhmm()}–${row.stop.hhmm()}$replay") {
+                        favoritesOnly = false
+                        searchTab = false
+                        inFilter = false
+                        focusId = ch.id
+                        show(row.start)
+                        searching = false
+                    }
+                }
+            }
+        }
     }
 
     Column(
@@ -159,10 +241,12 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
             .background(Bg)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .onPreviewKeyEvent { e ->
-                if (!tv || visible.isEmpty()) return@onPreviewKeyEvent false
+                if (!tv || visible.isEmpty() && !inFilter) return@onPreviewKeyEvent false
                 val center = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 if (center) {
-                    if (e.type == KeyEventType.KeyUp && !inFilter) playFocused()
+                    if (e.type == KeyEventType.KeyUp) {
+                        if (!inFilter) playFocused() else if (searchTab) searching = true
+                    }
                     return@onPreviewKeyEvent true
                 }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -175,12 +259,12 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
                         true
                     }
                     Key.DirectionDown -> {
-                        if (inFilter) inFilter = false
+                        if (inFilter) { if (visible.isNotEmpty()) { inFilter = false; searchTab = false } }
                         else if (index in 0 until visible.lastIndex) focusId = visible[index + 1].id
                         true
                     }
                     Key.DirectionLeft -> {
-                        if (inFilter) favoritesOnly = false
+                        if (inFilter) { if (searchTab) searchTab = false else favoritesOnly = false }
                         else {
                             val current = focusedSchedule.at(cursor)
                             val prev = if (current != null) {
@@ -193,7 +277,7 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
                         true
                     }
                     Key.DirectionRight -> {
-                        if (inFilter) favoritesOnly = true
+                        if (inFilter) { if (favoritesOnly) searchTab = true else favoritesOnly = true }
                         else {
                             val next = focusedSchedule.firstOrNull { it.start > cursor }
                             if (next != null) show(next.start) else show(cursor + HALF_HOUR)
@@ -227,13 +311,14 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            FilterChip(appText(R.string.all_channels), !favoritesOnly, if (inFilter && !favoritesOnly) filterFocus else null) {
+            FilterChip(appText(R.string.all_channels), !favoritesOnly && !searchTab, if (inFilter && !favoritesOnly && !searchTab) filterFocus else null) {
                 favoritesOnly = false
             }
-            FilterChip(appText(R.string.favorites), favoritesOnly, if (inFilter && favoritesOnly) filterFocus else null) {
+            FilterChip(appText(R.string.favorites), favoritesOnly && !searchTab, if (inFilter && favoritesOnly && !searchTab) filterFocus else null) {
                 favoritesOnly = true
             }
-            if (!tv && focused != null) PillButton(appText(R.string.watch_150), { playFocused() })
+            FilterChip(appText(R.string.guide_lookup), searchTab, searchFocus.takeIf { inFilter && searchTab }) { searching = true }
+            if (!tv && focused != null) PillButton(appText(reminderAction ?: R.string.watch_150), { playFocused() })
         }
 
         if (channels.isEmpty()) {
@@ -300,6 +385,8 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
                                 val selected = selectedChannel && cursor in item.start until item.stop
                                 ProgramBlock(
                                     program = item,
+                                    reminder = Reminders.find(ch, item) != null,
+                                    compact = w < 56.dp,
                                     tv = tv,
                                     selected = selected,
                                     focusRequester = if (selected && !inFilter) cellFocus else null,
@@ -332,7 +419,7 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
             when {
                 focused == null -> ""
                 program == null -> appText(R.string.label_1_s_no_guide, focused.name)
-                else -> "${focused.name} · ${program.start.hhmm()}–${program.stop.hhmm()} · ${program.title}"
+                else -> (if (focused.archive(program, now) != null) appText(R.string.guide_replay) + " · " else "") + "${focused.name} · ${program.start.hhmm()}–${program.stop.hhmm()} · ${program.title}"
             },
             modifier = Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 2.dp)
                 .then(if (tv) Modifier else Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState())),
@@ -341,7 +428,7 @@ fun GuideScreen(repo: AppRepo, onPlay: (TvChannel) -> Unit) {
             maxLines = if (tv) 1 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
         )
-        if (tv) HintBar(listOf("↑ ↓" to appText(R.string.channels), "← →" to appText(R.string.time), "OK" to appText(R.string.watch)))
+        if (tv) HintBar(listOf("↑ ↓" to appText(R.string.channels), "← →" to appText(R.string.time), "OK" to appText(reminderAction ?: R.string.watch)))
     }
 }
 
@@ -414,22 +501,39 @@ private fun ProgramBlock(
     selected: Boolean,
     focusRequester: FocusRequester?,
     modifier: Modifier = Modifier,
+    reminder: Boolean = false,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(6.dp)
-    Box(
+    val background = when {
+        reminder && selected -> Color(0xFF256152)
+        reminder -> Color(0xFF164339)
+        selected -> Color(0xFF3C4E6B)
+        else -> Panel
+    }
+    val bellOnly = reminder && compact
+    val title = program?.title ?: appText(R.string.no_listings)
+    val marked = if (reminder) appText(R.string.epg_saved) else null
+    Row(
         modifier
             .padding(horizontal = 1.dp, vertical = 2.dp)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusProperties { canFocus = focusRequester != null }
             .clip(shape)
-            .background(if (selected) Color(0xFF3C4E6B) else Panel)
+            .background(background)
             .tvClickable(shape, onClick)
-            .padding(horizontal = 6.dp),
-        contentAlignment = Alignment.CenterStart,
+            .then(if (marked == null) Modifier else Modifier.semantics {
+                stateDescription = marked
+                if (bellOnly) contentDescription = title
+            })
+            .padding(horizontal = if (bellOnly) 3.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (bellOnly) Arrangement.Center else Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            program?.title ?: appText(R.string.no_listings),
+        if (reminder) Icon(Icons.Filled.Notifications, null, Modifier.size(17.dp), tint = Accent)
+        if (!bellOnly) Text(
+            title,
             fontSize = 13.sp,
             color = if (program == null) TextDim else TextMain,
             maxLines = if (tv) 1 else 2,

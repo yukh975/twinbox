@@ -13,6 +13,10 @@ class EpgCache(dir: File) {
     private val file = File(dir, "guide-v1.gz")
 
     val bytes get() = file.length()
+    fun expire(cutoff: Long) {
+        if (file.lastModified() < cutoff || file.length() > MAX_BYTES) file.delete()
+    }
+
     fun clear() { check(!file.exists() || file.delete()) }
 
     fun key(sources: List<String>, playlists: List<String>): String {

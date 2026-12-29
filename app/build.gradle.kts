@@ -212,6 +212,9 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.jcifs.ng)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("commons-net:commons-net:3.13.0")
+    implementation("com.github.mwiede:jsch:2.28.10")
     implementation(libs.slf4j.nop)
     implementation(libs.zxing.core)
 

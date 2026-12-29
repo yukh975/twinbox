@@ -4,6 +4,10 @@
     <string name="ph_settings">Photos and slideshow</string>
     <string name="ph_list">List view</string>
     <string name="ph_grid">Photo grid</string>
+    <string name="ph_read_dates">Reading capture dates… %1$d of %2$d</string>
+    <string name="ph_position">When opening a photo folder</string>
+    <string name="ph_remember">Remember position</string>
+    <string name="ph_from_start">Always start at the top</string>
     <string name="ph_last">Last photo</string>
     <string name="ph_show">Slideshow</string>
     <string name="ph_stop">Stop slideshow</string>
@@ -55,9 +59,11 @@
     <string name="ph_volume">Music volume</string>
     <string name="ph_timer">Stop slideshow after</string>
     <string name="ph_min">%1$d min</string>
+    <string name="ph_home_frame">Photo frame</string>
     <string name="ph_frame">Digital photo frame</string>
     <string name="ph_auto">Start slideshow on launch</string>
     <string name="ph_auto_hint">Takes priority over the last channel and startup section.</string>
+    <string name="ph_frame_shuffle">Shuffle photos in the frame</string>
     <string name="ph_clock">Show clock</string>
     <string name="section_reset">Reset settings</string>
     <string name="section_confirm">Restore default settings for “%1$s”?</string>

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,8 +30,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.*
 import net.yukh.twinbox.ui.photos.*
+import net.yukh.twinbox.data.FolderLayout
+import net.yukh.twinbox.data.lastPhoto
+import net.yukh.twinbox.data.remembersPhotoPosition
+import net.yukh.twinbox.data.SmbOrder
+import net.yukh.twinbox.data.folderOrder
 import net.yukh.twinbox.data.PhotoRef
 import net.yukh.twinbox.data.PhotoFile
+import net.yukh.twinbox.data.PhotoStore
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.CheckCircle
@@ -50,6 +57,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
+import net.yukh.twinbox.data.foldersWithHistory
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -134,31 +144,69 @@ internal fun BrowserScreen(
     favorites: List<String>,
     resume: Map<String, Long>,
     watched: Set<String>,
-    sortOrder: net.yukh.twinbox.data.SmbOrder,
+    sortOrder: SmbOrder,
     startPath: String,
     favoriteRoot: String?,
     onPhotos: (PhotoRequest) -> Unit,
     onPlay: (String) -> Unit,
     listing: suspend (Share, String) -> List<SmbItem> = repo.media::list,
     onPlayAll: (VideoQueue) -> Unit = {},
+    photoStore: PhotoStore = repo.photoStore,
 ) {
     val root = favoriteRoot.orEmpty()
     var path by rememberSaveable { mutableStateOf(startPath.takeIf { it.isInFolder(root) } ?: root) }
     val atRoot = path == root
     var focusPath by rememberSaveable { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
-    var items by remember(path, reload) { mutableStateOf(emptyList<SmbItem>()) }
+    // The cache lives only while this folder is open. Reload also drops stale frames.
+    val videoFrames = remember(share, path, reload) { android.util.LruCache<SmbItem, android.graphics.Bitmap>(16) }
+    var allItems by remember(path, reload) { mutableStateOf(emptyList<SmbItem>()) }
     var loading by remember(path, reload) { mutableStateOf(true) }
     var error by remember(path, reload) { mutableStateOf("") }
     val state by repo.state.collectAsStateWithLifecycle()
     val folderRef = PhotoRef(share.id, path)
-    val grid = state.photos.grid && items.any { it.isPhoto }
+    val layout = state.folderLayouts[folderRef.key] ?: FolderLayout()
+    val photoCount = remember(allItems) { allItems.count { it.isPhoto } }
+    val hasPhotos = photoCount > 0
+    val gridEnabled = layout.grid ?: (state.photos.grid && (hasPhotos || share.local || share.extraProtocol))
+    val order = layout.order ?: if (hasPhotos) state.photos.order.folderOrder() else sortOrder
+    var filter by rememberSaveable(path) { mutableStateOf(0) }
+    var searching by remember(path) { mutableStateOf(false) }
+    var measuring by remember(path) { mutableStateOf(false) }
+    var searchFocus by remember { mutableStateOf(false) }
+    var viewMenu by remember(path) { mutableStateOf(false) }
+    val resumed = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+    // Never give the grid a provisional mtime order. Lazy grids keep the first visible
+    // item's key across reorders, which can move the viewport halfway down an album.
+    var captures by remember(share, allItems, order) { mutableStateOf<Map<String, Long>?>(null) }
+    var scanned by remember(share, allItems, order) { mutableStateOf(0) }
+    val sorting = order == SmbOrder.TAKEN && hasPhotos && captures == null && (filter == 0 || filter == 2)
+    LaunchedEffect(share, allItems, order, resumed, sorting) {
+        if (resumed && sorting) {
+            scanned = 0
+            captures = photoStore.captureTimes(share, allItems) { scanned = it }
+        }
+    }
+    val visibleItems = remember(allItems, order, captures, filter, watched) {
+        if (sorting) return@remember emptyList<SmbItem>()
+        allItems.filter { item ->
+            item.isDir || when (filter) {
+                1 -> item.isVideo
+                2 -> item.isPhoto
+                3 -> item.isVideo && resumeKey(share.id, item.path) !in watched
+                else -> !item.isSubtitle
+            }
+        }.orderedBy(order, captures.orEmpty())
+    }
+    val items by androidx.compose.runtime.rememberUpdatedState(visibleItems)
+    val grid = gridEnabled && items.any { it.isPhoto || it.isVideo }
     var videoFolder by remember { mutableStateOf<String?>(null) }
     var slideFolder by remember { mutableStateOf<PhotoRef?>(null) }
     var albumPhoto by remember { mutableStateOf<PhotoRef?>(null) }
     val listState = rememberSaveable(path, saver = LazyGridState.Saver) { LazyGridState() }
-    val targetPath = focusPath.ifBlank { state.lastPhotos[folderRef.key].orEmpty() }
+    val targetPath = if (filter == 0) focusPath.ifBlank { state.lastPhoto(folderRef.key).orEmpty() } else focusPath
     val itemFocus = remember { FocusRequester() }
+    val viewFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     val focusIndex = items.indexOfFirst { it.path == targetPath }.coerceAtLeast(0)
     val scope = rememberCoroutineScope()
@@ -174,6 +222,40 @@ internal fun BrowserScreen(
     val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
     var pressed by remember(path, reload) { mutableStateOf<SmbItem?>(null) }
     var consumeRelease by remember(path, reload) { mutableStateOf(false) }
+
+    fun focusFirstEntry() {
+        focusPath = ""
+        selected = null
+        scope.launch {
+            withFrameNanos { }
+            if (items.isEmpty()) retryFocus.requestWhenReady() else {
+                listState.scrollToItem(0)
+                itemFocus.requestWhenReady()
+            }
+        }
+    }
+
+    fun focusView(entry: SmbItem) {
+        selected = entry
+        focusPath = entry.path
+        viewFocus.requestFocus()
+    }
+
+    // Both header actions return to the selected entry, even after a layout change.
+    val returnToFile = Modifier.onPreviewKeyEvent { event ->
+        val file = selected
+        if (sorting || event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown ||
+            file == null || file !in items) return@onPreviewKeyEvent false
+        focusPath = file.path
+        scope.launch {
+            withFrameNanos { }
+            val index = items.indexOf(file)
+            if (index < 0) return@launch
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+            itemFocus.requestWhenReady()
+        }
+        true
+    }
 
     fun rememberLocation(folder: String) {
         repo.rememberPosition(null, share.id, folder, favoriteRoot?.takeIf { folder.isInFolder(it) })
@@ -197,6 +279,7 @@ internal fun BrowserScreen(
         when {
             item.isDir -> open(item.path, "")
             item.isPhoto -> {
+                // The folder policy, not a second saved focus path, determines the return point.
                 focusPath = ""
                 rememberLocation(path)
                 onPhotos(PhotoRequest(folderRef, PhotoRef(share.id, item.path)))
@@ -253,6 +336,7 @@ internal fun BrowserScreen(
             runCatching {
                 val paths = if (seen && item.isDir) SmbClient.watchableTree(share, item, repo.media::list) else setOf(item.path)
                 repo.setSmbWatched(share.id, item.path, paths, seen)
+                repo.refreshFolderWatch(share, path, allItems)
             }.onSuccess {
                 menuBusy = false
                 closeMenu()
@@ -287,9 +371,10 @@ internal fun BrowserScreen(
             }
                 .onSuccess {
                     val at = items.indexOf(item)
-                    items = items - item
+                    allItems = allItems - item
                     focusPath = items.getOrNull(at.coerceAtMost(items.lastIndex))?.path.orEmpty()
                     repo.forgetPath(share.id, item.path)
+                    repo.refreshFolderWatch(share, path, allItems)
                     closeDelete()
                 }
                 .onFailure { deleteError = friendlySmbError(it) }
@@ -297,7 +382,6 @@ internal fun BrowserScreen(
         }
     }
 
-    val resumed = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
     // Some remotes send only down and up. Handle those as well as native key repeats.
     LaunchedEffect(pressed, selected, resumed) {
         val item = pressed ?: return@LaunchedEffect
@@ -318,24 +402,20 @@ internal fun BrowserScreen(
             return@LaunchedEffect
         }
         val folder = path
-        suspend fun focusList() {
-            when {
-                error.isNotBlank() || (items.isEmpty() && folder != root) -> retryFocus.requestWhenReady()
-                items.isNotEmpty() -> {
-                    val index = items.indexOfFirst { it.path == targetPath }.coerceAtLeast(0)
-                    if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
-                    itemFocus.requestWhenReady()
-                }
-            }
-        }
         error = ""
         // Never mount old thumbnails or navigation targets before verifying this directory.
         loading = true
-        items = emptyList()
+        allItems = emptyList()
         try {
-            val fresh = listing(share, folder)
+            val fresh = net.yukh.twinbox.smb.readFolder(!share.local) { listing(share, folder) }
             if (folder != path) return@LaunchedEffect
-            items = fresh.orderedBy(sortOrder)
+            repo.refreshFolderWatch(share, folder, fresh)
+            // A header action or a restored back stack can still hold a photo path.
+            // Keep explicit return targets for subfolders and videos.
+            if (!searchFocus && !repo.state.value.remembersPhotoPosition(folderRef.key) &&
+                fresh.any { it.isPhoto && it.path == focusPath }) focusPath = ""
+            searchFocus = false
+            allItems = fresh
             rememberLocation(folder)
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
@@ -346,20 +426,58 @@ internal fun BrowserScreen(
                 open(folder.substringBeforeLast('/', ""), "")
                 return@LaunchedEffect
             }
+            repo.errors.record(net.yukh.twinbox.data.Problem.FOLDER)
             error = if (share.local) appText(R.string.device_error) else friendlySmbError(failure)
         }
-        if (menuItem !in items) menuItem = null
-        if (confirm !in items) confirm = null
+        if (menuItem !in allItems) menuItem = null
+        if (confirm !in allItems) confirm = null
         loading = false
+    }
+    LaunchedEffect(path, reload, resumed, loading, sorting) {
+        if (!resumed || loading || sorting || menuItem != null || confirm != null) return@LaunchedEffect
         withFrameNanos { }
-        if (menuItem == null && confirm == null) focusList()
+        when {
+            error.isNotBlank() || (items.isEmpty() && (path != root || filter != 0)) -> retryFocus.requestWhenReady()
+            items.isNotEmpty() -> {
+                // A restored scroll offset can leave the first tile only partly visible.
+                if (focusIndex == 0 || listState.layoutInfo.visibleItemsInfo.none { it.index == focusIndex }) {
+                    listState.scrollToItem(focusIndex)
+                }
+                if (!viewMenu) itemFocus.requestWhenReady()
+            }
+        }
+    }
+    // Older installations only marked episodes. Check visible folders one at a time
+    // after scrolling settles. Use known listings first and do not fetch video metadata.
+    LaunchedEffect(share, path, resumed, loading, items) {
+        if (share.local || !resumed || loading || items.none { it.isDir }) return@LaunchedEffect
+        val candidates = repo.state.value.foldersWithHistory(share.id, path)
+        val pending = items.filter { it.isDir && it.path in candidates }.mapTo(mutableSetOf()) { it.path }
+        if (pending.isEmpty()) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.key } }.collectLatest { visible ->
+            if (pending.isEmpty()) return@collectLatest
+            kotlinx.coroutines.delay(200)
+            for (key in visible) {
+                if (key !is String || key !in pending) continue
+                val children = try {
+                    repo.media.cached(share, key) ?: listing(share, key)
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    // A failed listing says nothing about watched status.
+                    pending.remove(key)
+                    continue
+                }
+                repo.refreshFolderWatch(share, key, children)
+                pending.remove(key)
+            }
+        }
     }
     BackHandler(enabled = !atRoot) { up() }
     BackHandler(enabled = menuItem != null) { closeMenu() }
     BackHandler(enabled = confirm != null) { closeDelete() }
 
     videoFolder?.let { folder ->
-        StartVideos(share, folder, sortOrder, listing, { videoFolder = null; closeMenu() }) { queue ->
+        StartVideos(share, folder, order, listing, { videoFolder = null; closeMenu() }) { queue ->
             videoFolder = null
             menuItem = null
             onPlayAll(queue)
@@ -375,6 +493,37 @@ internal fun BrowserScreen(
     albumPhoto?.let { ref ->
         Albums(repo, ref, { albumPhoto = null }, onPhotos)
     }
+    if (measuring && resumed) ShareSpeed(repo, share, allItems) { measuring = false }
+    if (searching && resumed) SearchDialog(path, { listing(share, it) }, { searching = false }) { hit ->
+        searching = false
+        filter = 0
+        searchFocus = true
+        open(if (hit.isDir) hit.path else hit.path.substringBeforeLast('/', ""), if (hit.isDir) "" else hit.path)
+        reload++
+    }
+    if (viewMenu) FolderOptions(layout, gridEnabled, order, filter, allItems.any { it.isVideo }, hasPhotos,
+        defaultPosition = state.photos.rememberPhotoPosition,
+        search = { searching = true },
+        measure = if (share.local || share.extraProtocol || allItems.none { !it.isDir && it.size > 0 }) null
+            else ({ measuring = true }),
+        change = { next ->
+            repo.folderLayout(folderRef.key, next)
+            if (next?.order != layout.order && hasPhotos && !repo.state.value.remembersPhotoPosition(folderRef.key)) {
+                focusPath = ""
+                selected = null
+            }
+            if (next != null && next.rememberPhotoPosition != layout.rememberPhotoPosition &&
+                !repo.state.value.remembersPhotoPosition(folderRef.key)) {
+                viewMenu = false
+                focusFirstEntry()
+            }
+        },
+        select = {
+            filter = it
+            focusFirstEntry()
+        },
+        mark = { repo.markFolderVideos(share, path, allItems, it) },
+        close = { viewMenu = false })
     val pad = screenContentPad()
     val tv = isTvDevice()
     Column(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -382,8 +531,13 @@ internal fun BrowserScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 HeaderBackButton()
                 Text(share.displayName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = if (tv) 30.sp else 22.sp, color = TextMain)
-                if (!loading && error.isEmpty()) PhotoActions(repo, folderRef,
-                    selected?.takeIf { it.isPhoto && it in items }?.let { PhotoRef(share.id, it.path) }, items, onPhotos)
+                if (!loading && error.isEmpty()) {
+                    PillButton(appText(R.string.folder_controls), { viewMenu = true }, returnToFile, viewFocus)
+                    Spacer(Modifier.width(if (tv) 16.dp else 12.dp))
+                    PhotoActions(repo, folderRef, returnToFile,
+                        selected?.takeIf { it.isPhoto && it in items }?.let { PhotoRef(share.id, it.path) },
+                        items, onPhotos)
+                }
             }
             Text(
                 share.location + if (path.isBlank()) "" else "/$path",
@@ -481,22 +635,29 @@ internal fun BrowserScreen(
                         }
                         PillButton(label, { changeWatched(contextItem, !seen) }, focusRequester = menuFocus.takeUnless { contextItem.isDir })
                     }
-                    if (share.kind != ShareKind.TREE) PillButton(
+                    if (!share.extraProtocol && share.kind != ShareKind.TREE) PillButton(
                         if (share.local) appText(R.string.device_remove)
                         else if (contextItem.isDir) appText(R.string.delete_folder_177) else appText(R.string.delete_file_178),
                         { if (!menuBusy) askDelete(contextItem) },
                         focusRequester = if (canMark || contextItem.isPhoto) null else menuFocus,
                     )
                     PillButton(appText(R.string.cancel), ::closeMenu,
-                        focusRequester = if (share.kind == ShareKind.TREE && !canMark && !contextItem.isPhoto) menuFocus else null)
+                        focusRequester = if ((share.extraProtocol || share.kind == ShareKind.TREE) && !canMark && !contextItem.isPhoto) menuFocus else null)
                     if (menuError.isNotBlank()) Text(menuError, fontSize = 15.sp, color = Live)
                 }
                 loading -> EmptyState(appText(R.string.opening_folder))
+                sorting -> EmptyState(appText(R.string.ph_read_dates, scanned, photoCount))
                 error.isNotBlank() -> EmptyState(
                     appText(R.string.could_not_open_folder),
                     error,
                     actionText = appText(R.string.retry),
                     onAction = { reload++ },
+                    focusRequester = retryFocus,
+                )
+                items.isEmpty() && filter != 0 -> EmptyState(
+                    appText(R.string.no_files_match),
+                    actionText = appText(R.string.show_everything),
+                    onAction = { filter = 0 },
                     focusRequester = retryFocus,
                 )
                 items.isEmpty() && !atRoot -> EmptyState(
@@ -536,6 +697,15 @@ internal fun BrowserScreen(
                             }
                             if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             val at = items.indexOf(item)
+                            if (e.key == Key.DirectionRight && !item.isDir) {
+                                // Keep horizontal navigation inside a grid row and the star on folders.
+                                val visible = listState.layoutInfo.visibleItemsInfo
+                                val row = visible.firstOrNull { it.index == at }?.row
+                                if (!grid || visible.none { it.row == row && it.index > at }) {
+                                    focusView(item)
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
                             val wrapTo = when {
                                 items.size < 2 -> null
                                 e.key == Key.DirectionDown && at == items.lastIndex -> items.first()
@@ -562,7 +732,7 @@ internal fun BrowserScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     itemsIndexed(items, key = { _, it -> it.path },
-                        span = { _, entry -> GridItemSpan(if (grid && entry.isPhoto) 1 else maxLineSpan) }) { index, it ->
+                        span = { _, entry -> GridItemSpan(if (grid && (entry.isPhoto || entry.isVideo)) 1 else maxLineSpan) }) { index, it ->
                         val key = resumeKey(share.id, it.path)
                         val stoppedAt = if (it.isPlayable) resume[key] else null
                         val seen = key in watched
@@ -577,13 +747,27 @@ internal fun BrowserScreen(
                                 onToggleFavorite = { repo.toggleFavorite(favKey) },
                                 focusRequester = if (index == focusIndex) itemFocus else null,
                                 openModifier = Modifier.onFocusChanged { f -> if (f.isFocused) selected = it },
-                                starModifier = Modifier.onFocusChanged { f -> if (f.isFocused) selected = null },
+                                starModifier = Modifier
+                                    .onFocusChanged { f -> if (f.isFocused) selected = null }
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionRight)
+                                            return@onPreviewKeyEvent false
+                                        focusView(it)
+                                        true
+                                    },
                             )
                         } else if (it.isPhoto) {
-                            PhotoTile(repo.photoStore, PhotoFile(share, it), grid, state.photos.cacheMb,
+                            PhotoTile(photoStore, PhotoFile(share, it), grid, state.photos.cacheMb,
                                 Modifier.onFocusChanged { f -> if (f.isFocused) selected = it },
                                 itemFocus.takeIf { index == focusIndex }, { activate(it) }, { showMenu(it) })
                         } else FocusLine(
+                            tile = grid && it.isVideo,
+                            preview = if (it.isVideo) ({ VideoTile(repo, share, it, grid, videoFrames) }) else null,
+                            duration = metadata[it]?.durationMs?.takeIf { ms -> ms > 0 }?.clock(),
+                            progress = if (it.isVideo && stoppedAt != null && !seen)
+                                metadata[it]?.durationMs?.takeIf { ms -> ms > 0 }?.let { ms ->
+                                    (stoppedAt.toFloat() / ms).coerceIn(0f, 1f)
+                                } else null,
                             icon = when {
                                 stoppedAt != null -> Icons.Filled.PauseCircleFilled
                                 seen -> Icons.Filled.CheckCircle
@@ -597,10 +781,13 @@ internal fun BrowserScreen(
                                 else -> null
                             },
                             title = it.name,
-                            subtitle = when {
+                            subtitle = (when {
                                 stoppedAt != null -> appText(R.string.stopped_at_1_s_2_s, stoppedAt.clock(), humanSize(it.size))
                                 else -> humanSize(it.size)
-                            },
+                            }) + state.viewedAt[key]?.let { date ->
+                                " · " + appText(R.string.viewed_last, java.text.DateFormat.getDateInstance(
+                                    java.text.DateFormat.SHORT).format(java.util.Date(date)))
+                            }.orEmpty(),
                             dim = !it.isPlayable,
                             focusRequester = if (index == focusIndex) itemFocus else null,
                             onFocused = { selected = it },
@@ -641,6 +828,10 @@ internal fun WatchStatusIcon(watched: Boolean, paused: Boolean = false) {
 
 @Composable
 private fun FocusLine(
+    tile: Boolean,
+    preview: (@Composable () -> Unit)?,
+    duration: String?,
+    progress: Float?,
     icon: ImageVector,
     status: String?,
     title: String,
@@ -659,7 +850,28 @@ private fun FocusLine(
         focusRequester = focusRequester,
         padding = PaddingValues(horizontal = 16.dp, vertical = 11.dp),
     ) { focused ->
-        Icon(icon, status, tint = if (focused) Accent else TextDim, modifier = Modifier.size(26.dp))
+        if (tile) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Bg), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Movie, null, Modifier.size(32.dp), tint = TextDim)
+                    preview?.invoke()
+                    if (status != null) Icon(icon, status, Modifier.align(Alignment.TopEnd).size(24.dp).background(Bg), tint = Accent)
+                }
+                Text(title, fontSize = 14.sp, color = if (focused) Accent else TextMain)
+                if (duration != null) Text(duration, fontSize = 13.sp, color = TextMain)
+                Text(subtitle, fontSize = 12.sp, color = TextDim)
+                if (progress != null) androidx.compose.material3.LinearProgressIndicator(
+                    progress = { progress }, modifier = Modifier.fillMaxWidth(), color = Accent)
+            }
+            return@FocusRow
+        }
+        preview?.invoke()
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, status, tint = if (focused) Accent else TextDim, modifier = Modifier.size(26.dp))
+            if (progress != null) androidx.compose.material3.LinearProgressIndicator(
+                progress = { progress }, modifier = Modifier.width(32.dp).padding(top = 3.dp), color = Accent,
+            )
+        }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -675,6 +887,7 @@ private fun FocusLine(
             )
             if (!tv && subtitle.isNotBlank()) Text(subtitle, fontSize = 13.sp, color = TextDim)
         }
+        if (duration != null) Text(duration, Modifier.padding(horizontal = 6.dp), fontSize = 14.sp, color = TextMain)
         if (tv && subtitle.isNotBlank()) Text(subtitle, fontSize = 13.sp, color = TextDim)
     }
 }

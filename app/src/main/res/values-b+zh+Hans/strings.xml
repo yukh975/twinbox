@@ -47,7 +47,7 @@
     <string name="cloud_backup_code_or_file">通过云备份恢复码或文件恢复</string>
     <string name="cloud_backup_deleted">云备份已删除。</string>
     <string name="cloud_storage_is_full_save_the">云存储空间已满。请将备份保存为文件。</string>
-    <string name="cloud_yukh_net_stores_the_encrypted">cloud.yukh.net 将加密备份保留 14 天。持有恢复码的人可以恢复或删除备份。</string>
+    <string name="backup_storage_hint">Twinbox 会在 %1$s 上保留加密备份 14 天。持有恢复码的人可以恢复或删除备份。</string>
     <string name="connect">连接</string>
     <string name="connected_no_shared_folders_found">已连接，但未找到共享文件夹。</string>
     <string name="connecting_to_1_s">正在连接到 %1$s…</string>
@@ -141,7 +141,7 @@
     <string name="name_optional">名称（选填）</string>
     <string name="navigate">导航</string>
     <string name="network">网络</string>
-    <string name="new_smb_server">新建 SMB 服务器</string>
+    <string name="new_smb_server">新建网络服务器</string>
     <string name="next">下一集</string>
     <string name="no_app_is_available_to_save">此设备上没有可保存文件的应用。</string>
     <string name="no_channels">没有频道</string>
@@ -237,9 +237,9 @@
     <string name="shares">" · 共享文件夹："</string>
     <string name="shares_found">已连接。找到 %1$d 个共享文件夹</string>
     <string name="showing_saved_guide_1_s">正在显示已保存的节目指南 · %1$s</string>
-    <string name="smb_1_s_2_s">smb://%1$s · %2$s</string>
+    <string name="smb_1_s_2_s">%1$s · %2$s</string>
     <string name="smb_file_buffer">文件播放缓冲</string>
-    <string name="smb_server_address_username_and_password">SMB：服务器地址、用户名和密码</string>
+    <string name="smb_server_address_username_and_password">SMB · WebDAV · FTP · SFTP</string>
     <string name="smb_shares">网络和文件</string>
     <string name="stop">停止</string>
     <string name="stopped_at_1_s_2_s">上次播放到 %1$s · %2$s</string>

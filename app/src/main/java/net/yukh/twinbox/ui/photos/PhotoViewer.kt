@@ -1,5 +1,7 @@
 package net.yukh.twinbox.ui.photos
 
+import androidx.compose.ui.draw.alpha
+
 import android.graphics.Bitmap
 import android.text.format.DateFormat
 import android.view.KeyEvent as AndroidKey
@@ -22,6 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
@@ -31,6 +36,7 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.*
 import net.yukh.twinbox.R
@@ -65,22 +71,24 @@ private class Transform {
 @Composable
 internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
                          store: PhotoStore = repo.photoStore, temporary: List<PhotoFile>? = null,
+                         clipSource: ((PhotoFile) -> String)? = null,
                          onDisplayed: (PhotoRef) -> Unit = {},
                          exit: () -> Unit) {
-    val state = remember(request) { repo.state.value }
-    val p = state.photos
+    val state by repo.state.collectAsStateWithLifecycle()
+    val p = if (state.reduceMotion) state.photos.copy(kenBurns = false, transition = PhotoTransition.NONE) else state.photos
     var show by remember { mutableStateOf(request.show) }
     var repeatAll by remember(request) { mutableStateOf(p.repeat) }
-    var shuffle by remember(request) { mutableStateOf(p.shuffle) }
+    var shuffle by remember(request) { mutableStateOf(request.launch.shuffled(p)) }
     var recursive by remember { mutableStateOf(request.recursive) }
     var start by remember { mutableStateOf(request.start) }
     var menu by remember { mutableStateOf("") }
     var paused by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     val active = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+    SilenceNavigation()
     val ambient = LocalAmbient.current
     val foreground = active && ambient?.sleeping != true
-    var initiated by remember(request) { mutableStateOf(!request.automatic) }
+    var initiated by remember(request) { mutableStateOf(request.launch != PhotoLaunch.AUTO_FRAME) }
     val playing = show && !paused && foreground && menu.isEmpty()
     val view = LocalView.current
     val context = LocalContext.current
@@ -89,6 +97,7 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
     val finish by rememberUpdatedState(exit)
     var retry by remember { mutableIntStateOf(0) }
     val deck = remember(show, recursive, retry) { mutableStateOf<SlideDeck<PhotoFile>?>(null) }
+    var clip by remember(deck) { mutableStateOf<PhotoFile?>(null) }
     var frame by remember { mutableStateOf<PhotoFrame?>(null) }
     var prefetch by remember(deck) { mutableStateOf<PhotoFrame?>(null) }
     var failed by remember(deck) { mutableStateOf(false) }
@@ -99,13 +108,14 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
     val transform = remember(frame) { Transform() }
     val metrics = LocalConfiguration.current
     val size = with(LocalDensity.current) { IntSize(metrics.screenWidthDp.dp.roundToPx(), metrics.screenHeightDp.dp.roundToPx()) }
-    val running = playing && ready
+    val running = playing && ready && clip == null
     fun move(by: Int, automatic: Boolean = false) {
         val d = deck.value ?: return
         if (d.next(by, true) == null) {
             if (automatic) finish()
             return
         }
+        clip = null
         direction = by
         ready = false
         step++
@@ -134,18 +144,26 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
         }
     }
     LaunchedEffect(menu, failed) { if (menu.isEmpty() && !failed) focus.requestWhenReady() }
-    val awake = keepPresentationAwake(foreground, !tv || initiated, playing && frame != null && !failed)
+    val awake = keepPresentationAwake(foreground, !tv || initiated, playing && (frame != null || clip != null) && !failed)
     DisposableEffect(view, awake) {
         val previous = view.keepScreenOn
         if (awake) view.keepScreenOn = true
         onDispose { if (awake) view.keepScreenOn = previous }
     }
+    val slideKey = if (!show || temporary != null) null else request.albumId?.let { "album:$it" }
+        ?: request.folder?.let {
+            val prefix = if (request.launch.isFrame) FRAME_POSITION_PREFIX else "folder:"
+            "$prefix$recursive:${it.key}"
+        }
     LaunchedEffect(deck) {
         val album = request.albumId?.let { id -> state.photoAlbums.find { it.id == id }?.photos.orEmpty() }
-        val files = temporary ?: store.collect(state, request.folder, album, show && recursive)
+        val mixed = show && repo.state.value.photos.includeClips
+        val files = temporary?.filter { mixed || !it.item.isVideo }
+            ?: store.collect(state, request.folder, album, show && recursive, videos = mixed)
         if (files.isEmpty()) { failed = true; return@LaunchedEffect }
-        val last = request.folder?.let { state.lastPhotos[it.key] }
-        val first = files.find { it.ref == start } ?: files.find { it.item.path == last }
+        val last = if (request.launch.isFrame) null else request.folder?.let { state.lastPhoto(it.key) }
+        val saved = if (request.launch.isFrame && shuffle) null else slideKey?.let { repo.state.value.slidePositions[it] }
+        val first = files.find { it.ref == start } ?: files.find { it.ref == saved } ?: files.find { it.item.path == last }
         deck.value = SlideDeck(files, first, show && shuffle, !show || repeatAll)
     }
     LaunchedEffect(deck.value, step, size, active) {
@@ -154,6 +172,15 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
         var target = d.current
         while (target != null) {
             val file = target
+            if (file.item.isVideo) {
+                frame = null
+                prefetch = null
+                position = d.position
+                clip = file
+                ready = true
+                return@LaunchedEffect
+            }
+            clip = null
             val result = prefetch?.takeIf { it.file == file } ?: frame?.takeIf { it.file == file } ?: store.load(file, size.width, size.height)
             ensureActive()
             if (result != null) {
@@ -162,9 +189,9 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
                 position = d.position
                 ready = true
                 onDisplayed(file.ref)
-                if (temporary == null) withContext(Dispatchers.IO) { repo.rememberPhoto(file.ref) }
+                if (temporary == null) withContext(Dispatchers.IO) { repo.rememberPhoto(file.ref, slideKey) }
                 var next = d.next()
-                while (next != null && next != file) {
+                while (next != null && next != file && !next.item.isVideo) {
                     val prepared = store.load(next, size.width, size.height)
                     ensureActive()
                     if (prepared != null) { prefetch = prepared; break }
@@ -193,7 +220,7 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
             }
         }
     }
-    if (show && p.music != null && !failed && frame != null) SlideMusic(repo, state, proxy, p.music, playing)
+    if (show && p.music != null && !failed) SlideMusic(repo, state, proxy, p.music, playing && frame != null && clip == null)
     val animation = remember(frame, step) { Animatable(0f) }
     LaunchedEffect(animation, running) {
         if (running && p.kenBurns) animation.animateTo(1f,
@@ -228,7 +255,16 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
     Box(Modifier.fillMaxSize().background(if (p.background == PhotoBackground.WHITE) Color.White else Color.Black)
         .then(navigation)) {
         val current = frame
-        if (current != null && !failed) {
+        val video = clip
+        if ((current != null || video != null) && !failed) {
+            if (video != null) key(video, step) {
+                SlideVideo(repo, proxy, video, playing, p.clipSound, clipSource, { onDisplayed(video.ref) }) { completed ->
+                    if (clip == video) {
+                        if (!completed) deck.value?.reject(video)
+                        move(1, true)
+                    }
+                }
+            }
             val swipe = with(LocalDensity.current) { 48.dp.toPx() }
             val latestMove by rememberUpdatedState<(Int) -> Unit>({ move(it) })
             // Keep the tap detector alive across an automatic slide change.
@@ -249,7 +285,7 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
                         // On a zoomed photo a still finger can still be a tap.
                         movement += pan
                         if (transform.zoom > 1f && movement.getDistance() > viewConfiguration.touchSlop) panning = true
-                        if (multi || panning) {
+                        if ((multi || panning) && current != null) {
                             transform.adjust(event.calculateZoom(), pan, size)
                             event.changes.forEach { it.consume() }
                         } else {
@@ -260,33 +296,61 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
                     if (!multi && transform.zoom == 1f && kotlin.math.abs(dx) >= swipe) latestMove(if (dx > 0) -1 else 1)
                 }
             }) {
-                AnimatedContent(current, modifier = Modifier.fillMaxSize(), label = "photo",
-                    transitionSpec = {
-                        val ms = p.durationMs
-                        when (if (show) p.transition else PhotoTransition.NONE) {
-                            PhotoTransition.NONE -> EnterTransition.None togetherWith ExitTransition.None
-                            PhotoTransition.FADE -> fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
-                            PhotoTransition.SLIDE -> slideInHorizontally(tween(ms)) { it * direction } togetherWith
-                                slideOutHorizontally(tween(ms)) { -it * direction }
+                if (current != null) {
+                    val transition = remember(current, show, p.transition) {
+                        when {
+                            !show -> PhotoTransition.NONE
+                            p.transition != PhotoTransition.RANDOM -> p.transition
+                            kotlin.random.Random.nextBoolean() -> PhotoTransition.SLIDE
+                            else -> PhotoTransition.FADE
                         }
-                    }) { picture ->
-                    Picture(picture, p, transform, animation)
+                    }
+                    AnimatedContent(current, modifier = Modifier.fillMaxSize(), label = "photo",
+                        transitionSpec = {
+                            val ms = p.durationMs
+                            when (transition) {
+                                PhotoTransition.NONE -> EnterTransition.None togetherWith ExitTransition.None
+                                PhotoTransition.RANDOM, PhotoTransition.FADE -> fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
+                                PhotoTransition.SLIDE -> slideInHorizontally(tween(ms)) { it * direction } togetherWith
+                                    slideOutHorizontally(tween(ms)) { -it * direction }
+                            }
+                        }) { picture ->
+                        Picture(picture, p, transform, animation)
+                    }
                 }
             }
-            val label = buildList {
-                if (p.filename) add(current.file.item.name)
-                if (p.counter && position > 0) add("$position / ${deck.value?.size}")
-                if (p.date) current.taken?.let { add(it.substringBefore(' ')) }
-            }
-            if (label.isNotEmpty()) Text(label.joinToString("  ·  "), Modifier.align(Alignment.BottomCenter)
-                .padding(16.dp).background(shade).padding(6.dp), color = Color.White)
-            if (info) {
-                val details = listOfNotNull(current.file.item.name, "${current.width} × ${current.height}",
-                    current.file.item.size.takeIf { it > 0 }?.let { android.text.format.Formatter.formatFileSize(context, it) },
-                    current.taken, current.camera)
-                Text(details.joinToString("\n"), Modifier.align(Alignment.Center).padding(24.dp)
-                    .background(shade).padding(16.dp), color = Color.White)
-            }
+            if (current != null) {
+                var caption by remember(current) { mutableStateOf(true) }
+                LaunchedEffect(current, info, p.labelTimeout) {
+                    if (p.labelTimeout > 0) {
+                        delay(p.labelTimeout * 1000L)
+                        caption = false
+                        info = false
+                    }
+                }
+                val locale = LocalConfiguration.current.locales[0]
+                val captured = remember(current.taken, locale) { photoStamp(current.taken)?.display(locale) }
+                val label = buildList {
+                    if (p.filename) add(current.file.item.name)
+                    if (p.counter && position > 0) add("$position / ${deck.value?.size}")
+                    if (p.date) captured?.let { add(it) }
+                    if (p.location) (current.place ?: current.coordinates)?.let { add(it) }
+                }
+                if (caption && label.isNotEmpty()) {
+                    Text(label.joinToString("  ·  "), Modifier.align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(horizontal = 12.dp, vertical = 6.dp).alpha(p.labelOpacity / 100f),
+                        style = TextStyle(color = Color.White, fontSize = if (tv) 14.sp else 13.sp,
+                            textAlign = TextAlign.Center, shadow = Shadow(Color.Black, Offset(0f, 1f), 4f)))
+                }
+                if (info) {
+                    val details = listOfNotNull(current.file.item.name, "${current.width} × ${current.height}",
+                        current.file.item.size.takeIf { it > 0 }?.let { android.text.format.Formatter.formatFileSize(context, it) },
+                        captured, current.camera, current.place, current.coordinates)
+                    Text(details.joinToString("\n"), Modifier.align(Alignment.Center).padding(24.dp)
+                        .alpha(p.labelOpacity / 100f).background(shade).padding(16.dp), color = Color.White)
+                }
+            } else if (info) Text(video?.item?.name.orEmpty(), Modifier.align(Alignment.BottomCenter).padding(24.dp), color = Color.White)
             if (show && p.clock) {
                 var now by remember { mutableStateOf(Date()) }
                 LaunchedEffect(active) { while (active) { now = Date(); delay(10000) } }
@@ -323,6 +387,7 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
         "controls" -> PhotoDialog(appText(R.string.ph_photos), close) { first ->
             SettingsRow(appText(if (show) R.string.ph_stop else R.string.ph_show), focusRequester = first) {
                 if (show) {
+                    if (clip != null) { finish(); return@SettingsRow }
                     start = frame?.file?.ref
                     show = false
                     paused = false
@@ -333,22 +398,32 @@ internal fun PhotoViewer(repo: AppRepo, proxy: SmbProxy, request: PhotoRequest,
                 fun changeOrder(shuffled: Boolean, looping: Boolean) {
                     shuffle = shuffled
                     repeatAll = looping
-                    repo.setPhotos(repo.state.value.photos.copy(shuffle = shuffled, repeat = looping))
+                    repo.setPhotos(request.launch.withShuffle(repo.state.value.photos, shuffled).copy(repeat = looping))
                     prefetch = null
-                    deck.value?.let { deck.value = it.reordered(shuffled, frame?.file ?: it.current, looping) }
+                    deck.value?.let { deck.value = it.reordered(shuffled, clip ?: frame?.file ?: it.current, looping) }
                     close()
                 }
                 SlideOrderRow(shuffle) { changeOrder(it, repeatAll) }
                 SettingsRow(appText(R.string.ph_repeat), checked = repeatAll) { changeOrder(shuffle, !repeatAll) }
             }
             SettingsRow(appText(R.string.ph_info)) { info = !info; close() }
-            SettingsRow(appText(R.string.ph_zoom_in)) { transform.adjust(2f, Offset.Zero, size); close() }
-            SettingsRow(appText(R.string.ph_zoom_out)) { transform.adjust(.5f, Offset.Zero, size); close() }
-            SettingsRow(appText(R.string.ph_rotate)) { transform.rotation = (transform.rotation + 90) % 360; close() }
-            if (frame != null && temporary == null) SettingsRow(appText(R.string.ph_albums)) { menu = "albums" }
+            if (show && p.includeClips && request.albumId == null) SettingsRow(appText(R.string.slide_audio), checked = p.clipSound) {
+                repo.setPhotos(state.photos.copy(clipSound = !p.clipSound))
+                close()
+            }
+            if (clip == null) SettingsRow(appText(R.string.ph_zoom_in)) { transform.adjust(2f, Offset.Zero, size); close() }
+            if (clip == null) SettingsRow(appText(R.string.ph_zoom_out)) { transform.adjust(.5f, Offset.Zero, size); close() }
+            if (clip == null) SettingsRow(appText(R.string.ph_rotate)) { transform.rotation = (transform.rotation + 90) % 360; close() }
+            if (frame != null && temporary == null) {
+                val ref = frame!!.file.ref
+                val starred = repo.state.value.favoritePhoto(ref)
+                SettingsRow(appText(if (starred) R.string.remove_from_favorites else R.string.add_to_favorites),
+                    checked = starred) { repo.starPhoto(ref); close() }
+                SettingsRow(appText(R.string.ph_albums)) { menu = "albums" }
+            }
             PillButton(appText(R.string.close), { finish() })
         }
-        "start" -> StartShow(repo, if (request.albumId == null && temporary == null) p.recursive else null, close, ::startShow)
+        "start" -> StartShow(repo, if (request.albumId == null && temporary == null) p.recursive else null, close, request.launch, request.albumId == null, ::startShow)
         "albums" -> Albums(repo, frame?.file?.ref, close) {}
     }
 }

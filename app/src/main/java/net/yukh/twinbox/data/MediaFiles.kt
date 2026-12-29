@@ -16,9 +16,11 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
 import net.yukh.twinbox.smb.SmbClient
+import net.yukh.twinbox.net.RemoteFolder
 import net.yukh.twinbox.smb.SmbItem
 import net.yukh.twinbox.smb.SmbMediaInfo
 
@@ -27,9 +29,10 @@ class MediaFiles(private val context: Context) {
     private val resolver = context.contentResolver
     private val documents = LruCache<String, Uri>(1024)
 
-    fun cached(share: Share, path: String) = if (share.local) null else SmbClient.cached(share, path)
+    fun cached(share: Share, path: String) = if (share.local || share.extraProtocol) null else SmbClient.cached(share, path)
 
     suspend fun list(share: Share, path: String): List<SmbItem> {
+        if (share.extraProtocol) return withContext(Dispatchers.IO) { RemoteFolder(share).list(path) }
         if (!share.local) return SmbClient.list(share, path)
         return withContext(Dispatchers.IO) {
             val items = when (share.kind) {
@@ -80,7 +83,7 @@ class MediaFiles(private val context: Context) {
                 val name = uniqueName(if (dir) label else mediaName(label, mime), names)
                 val path = if (folder.isEmpty()) name else "$folder/$name"
                 val item = SmbItem(name, path, dir, it.getLong(3), it.getLong(4))
-                if (!dir && !item.isPlayable && !item.isPhoto) continue
+                if (!dir && !item.isPlayable && !item.isPhoto && !item.isSubtitle) continue
                 val uri = DocumentsContract.buildDocumentUriUsingTree(parent, id)
                 documents.put(resumeKey(share.id, path), uri)
                 entries += item to uri
@@ -90,6 +93,7 @@ class MediaFiles(private val context: Context) {
     }
 
     fun length(share: Share, path: String): Long {
+        if (share.extraProtocol) return RemoteFolder(share).length(path)
         if (!share.local) return SmbClient.file(share, path).length()
         val uri = document(share, path)
         // Only picker grants represent a stable item. Ordinary documents may change in place.
@@ -105,6 +109,7 @@ class MediaFiles(private val context: Context) {
     }
 
     fun stream(share: Share, path: String, start: Long): InputStream {
+        if (share.extraProtocol) return RemoteFolder(share).stream(path, start)
         if (!share.local) return SmbClient.stream(share, path, start)
         val uri = document(share, path)
         val input = resolver.openInputStream(uri) ?: throw FileNotFoundException()
@@ -122,19 +127,103 @@ class MediaFiles(private val context: Context) {
         }
     }
 
+    /** One decoder, visible rows only. The stream has a read and seek budget for remote files. */
+    internal suspend fun frame(share: Share, item: SmbItem): android.graphics.Bitmap? {
+        if (!item.isVideo) return null
+        if (!share.local && !share.extraProtocol) {
+            val job = kotlin.coroutines.coroutineContext
+            return SmbClient.withMediaSource(share, item) { source ->
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(source)
+                    forFrames(retriever, job)
+                } finally {
+                    retriever.release()
+                }
+            }
+        }
+        return inspect(share, item, ::forFrames)
+    }
+
+    private suspend fun <T> inspect(share: Share, item: SmbItem, read: (MediaMetadataRetriever, kotlin.coroutines.CoroutineContext) -> T?): T? {
+        val job = kotlin.coroutines.coroutineContext
+        val retriever = MediaMetadataRetriever()
+        var input: java.io.InputStream? = null
+        try {
+            if (share.local) retriever.setDataSource(context, document(share, item.path))
+            else {
+                if (item.size <= 0L) return null
+                retriever.setDataSource(object : android.media.MediaDataSource() {
+                    private var cursor = -1L
+                    private var budget = 2 * 1024 * 1024
+                    private var opens = 5
+                    override fun getSize() = item.size
+                    override fun close() { input?.close(); input = null }
+                    @Synchronized override fun readAt(pos: Long, bytes: ByteArray, offset: Int, count: Int): Int {
+                        if (pos !in 0 until item.size || budget <= 0 || !job.isActive) return -1
+                        if (pos != cursor) {
+                            if (opens-- <= 0) return -1
+                            close()
+                            input = stream(share, item.path, pos)
+                            cursor = pos
+                        }
+                        val n = input?.read(bytes, offset, minOf(budget, count, 65536)) ?: -1
+                        if (n > 0) { cursor += n; budget -= n }
+                        return n
+                    }
+                })
+            }
+            return read(retriever, job)
+        } finally {
+            try { retriever.release() } finally { input?.close() }
+        }
+    }
+
+    internal fun forFrames(retriever: MediaMetadataRetriever, job: kotlin.coroutines.CoroutineContext): android.graphics.Bitmap? {
+        val canScale = android.os.Build.VERSION.SDK_INT >= 27
+        if (!canScale) {
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toLongOrNull() ?: return null
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toLongOrNull() ?: return null
+            if (width * height > 1920L * 1080) return null
+        }
+        // Prefer a keyframe just past the opening fade. Some extractors reject out-of-range times.
+        for (us in longArrayOf(2_000_000, 0, 8_000_000, 20_000_000)) {
+            job.ensureActive()
+            val frame = try {
+                if (android.os.Build.VERSION.SDK_INT >= 27) {
+                    retriever.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 160, 90)
+                } else {
+                    retriever.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { full ->
+                        android.graphics.Bitmap.createScaledBitmap(full, 160, 90, true).also { if (it !== full) full.recycle() }
+                    }
+                }
+            } catch (_: RuntimeException) {
+                job.ensureActive()
+                null
+            } ?: continue
+            var dark = 255
+            var bright = 0
+            for (y in 0 until frame.height step 6) for (x in 0 until frame.width step 6) {
+                val c = frame.getPixel(x, y)
+                val l = (android.graphics.Color.red(c) + 2 * android.graphics.Color.green(c) + android.graphics.Color.blue(c)) / 4
+                dark = minOf(dark, l)
+                bright = maxOf(bright, l)
+            }
+            if (bright - dark >= 10 && bright >= 16) return frame
+            frame.recycle()
+        }
+        return null
+    }
+
     suspend fun mediaInfo(share: Share, item: SmbItem): SmbMediaInfo? {
-        if (!share.local) return SmbClient.mediaInfo(share, item)
+        if (!share.local && !share.extraProtocol) return SmbClient.mediaInfo(share, item)
         return withContext(Dispatchers.IO) {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, document(share, item.path))
+            inspect(share, item) { retriever, _ ->
                 SmbMediaInfo(
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull(),
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull(),
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull(),
                 )
-            } finally {
-                retriever.release()
             }
         }
     }

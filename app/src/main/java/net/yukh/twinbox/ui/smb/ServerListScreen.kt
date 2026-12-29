@@ -201,7 +201,8 @@ private fun ServerRow(server: Server, sharesCount: Int, focusRequester: FocusReq
             Text(server.name.ifBlank { server.host }, fontSize = 18.sp, color = if (focused) Accent else TextMain)
             Text(
                 buildString {
-                    append("smb://").append(server.host)
+                    if ("://" !in server.host) append("smb://")
+                    append(server.host)
                     append(" · ").append(server.user.ifBlank { appText(R.string.guest) })
                     if (sharesCount > 0) append(appText(R.string.shares)).append(sharesCount)
                     if (server.error.isNotBlank()) append(" · ").append(server.error)
@@ -214,6 +215,7 @@ private fun ServerRow(server: Server, sharesCount: Int, focusRequester: FocusReq
 }
 
 fun friendlySmbError(e: Throwable): String {
+    if (e is net.yukh.twinbox.net.FingerprintRequired) return appText(R.string.verify_host_key, e.fingerprint)
     val chain = generateSequence(e) { it.cause }.take(8).toList()
     val m = chain.joinToString(" ") { it.message.orEmpty() }.lowercase()
     return when {

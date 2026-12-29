@@ -103,7 +103,7 @@ class PhotosPickerTest {
                 override fun connect() {}
                 override fun getResponseCode() = 206
                 override fun getHeaderField(name: String) = "bytes 7-8/9"
-                override fun getInputStream() = byteArrayOf(7,8).inputStream()
+                override fun getInputStream(): java.io.InputStream = byteArrayOf(7, 8).inputStream()
             }
         }, wait = {}, now = { time })
         val item = picker.select { if (it != null) message = seal(it) }.single()

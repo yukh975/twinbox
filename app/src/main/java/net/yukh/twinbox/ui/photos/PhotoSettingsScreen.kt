@@ -64,8 +64,16 @@ internal fun PhotoSettingsScreen(repo: AppRepo, open: (PhotoRequest) -> Unit) {
             }) { p.copy(background = it) } }
             item { flag(R.string.ph_filename, p.filename) { p.copy(filename = it) } }
             item { flag(R.string.ph_counter, p.counter) { p.copy(counter = it) } }
-            item { flag(R.string.ph_date, p.date) { p.copy(date = it) } }
+            item { choice(R.string.photo_opacity, listOf(25, 50, 75, 100), p.labelOpacity,
+                { "$it%" }) { p.copy(labelOpacity = it) } }
+            item { choice(R.string.photo_timeout, listOf(0, 2, 3, 5, 10, 15), p.labelTimeout,
+                { if (it == 0) appText(R.string.off) else appText(R.string.label_1_s_s, it) }) { p.copy(labelTimeout = it) } }
+            item { flag(R.string.ph_datetime, p.date) { p.copy(date = it) } }
+            item { flag(R.string.photo_location, p.location) { p.copy(location = it) } }
             item { flag(R.string.ph_grid, p.grid) { p.copy(grid = it) } }
+            item { choice(R.string.ph_position, listOf(true, false), p.rememberPhotoPosition, {
+                appText(if (it) R.string.ph_remember else R.string.ph_from_start)
+            }) { p.copy(rememberPhotoPosition = it) } }
             item { choice(R.string.ph_order, PhotoOrder.entries, p.order, {
                 appText(when (it) {
                     PhotoOrder.NAME -> R.string.ph_filename
@@ -84,6 +92,7 @@ internal fun PhotoSettingsScreen(repo: AppRepo, open: (PhotoRequest) -> Unit) {
                 { appText(R.string.label_1_s_s, it) }) { p.copy(interval = it) } }
             item { choice(R.string.ph_transition, PhotoTransition.entries, p.transition, {
                 appText(when (it) {
+                    PhotoTransition.RANDOM -> R.string.transition_mix
                     PhotoTransition.NONE -> R.string.off
                     PhotoTransition.FADE -> R.string.ph_fade
                     PhotoTransition.SLIDE -> R.string.ph_slide
@@ -93,6 +102,8 @@ internal fun PhotoSettingsScreen(repo: AppRepo, open: (PhotoRequest) -> Unit) {
                 { appText(R.string.ph_ms, it) }, p.transition != PhotoTransition.NONE) { p.copy(durationMs = it) } }
             item { flag(R.string.ph_ken, p.kenBurns) { p.copy(kenBurns = it) } }
             item { flag(R.string.ph_shuffle, p.shuffle) { p.copy(shuffle = it) } }
+            item { flag(R.string.slide_video, p.includeClips) { p.copy(includeClips = it) } }
+            if (p.includeClips) item { flag(R.string.slide_audio, p.clipSound) { p.copy(clipSound = it) } }
             item { flag(R.string.ph_repeat, p.repeat) { p.copy(repeat = it) } }
             item { flag(R.string.ph_pause_icon, p.pauseIcon) { p.copy(pauseIcon = it) } }
             item { choice(R.string.ph_corner, PhotoCorner.entries, p.corner, {
@@ -112,6 +123,7 @@ internal fun PhotoSettingsScreen(repo: AppRepo, open: (PhotoRequest) -> Unit) {
             item { SettingsRow(appText(R.string.ph_auto), appText(R.string.ph_auto_hint), checked = p.autoFrame) {
                 if (p.frame == null) dialog = "auto" else repo.setPhotos(p.copy(autoFrame = !p.autoFrame))
             } }
+            item { flag(R.string.ph_frame_shuffle, p.frameShuffle) { p.copy(frameShuffle = it) } }
             item { flag(R.string.ph_clock, p.clock) { p.copy(clock = it) } }
             item { SettingsRow(appText(R.string.ph_albums), appText(R.string.ph_album_help)) { dialog = "albums" } }
             item { GroupReset(repo, SettingsGroup.PHOTOS, appText(R.string.ph_settings)) }

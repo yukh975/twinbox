@@ -37,6 +37,12 @@ internal class VideoQueue(val shareId: String, paths: List<String>, random: Bool
         repeatAll = looping
     }
 
+    fun skipBroken(from: Int): Boolean {
+        if (from != generation) return true
+        deck.reject(current)
+        return advance(from, 1)
+    }
+
     fun advance(from: Int, direction: Int): Boolean {
         // Ignore late end callbacks from the previous decoder after a manual skip.
         if (from != generation) return true

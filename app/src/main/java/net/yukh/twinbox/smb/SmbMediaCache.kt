@@ -19,6 +19,11 @@ class SmbMediaCache(directory: File) {
 
     val bytes get() = synchronized(lock) { file.length() }
 
+    fun expire(cutoff: Long) = synchronized(lock) {
+        if (connection == null && file.exists() && file.lastModified() < cutoff)
+            SQLiteDatabase.deleteDatabase(file)
+    }
+
     fun clear() = synchronized(lock) {
         connection?.close()
         connection = null

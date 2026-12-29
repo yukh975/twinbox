@@ -10,7 +10,8 @@ import javax.net.ssl.HttpsURLConnection
 
 /** Независимый от ключа AES идентификатор. Ни код, ни настройки в открытом виде не передаются. */
 object CloudBackup {
-    private const val ENDPOINT = "https://cloud.yukh.net/twinbox/v1/backup"
+    internal const val HOST = "twinbox.yukh.net"
+    private const val ENDPOINT = "https://$HOST/v1/backup"
     private val random = SecureRandom()
     class Failure(val status: Int) : IOException()
 

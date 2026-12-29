@@ -58,6 +58,9 @@ internal fun SectionGrid(
     cards: List<SectionCard>,
     restore: Boolean = true,
     returnFocus: FocusRequester? = null,
+    reduceMotion: Boolean = false,
+    cardScale: Float = 1f,
+    captionsVisible: Boolean = true,
     below: (() -> Unit)? = null,
 ) {
     if (cards.isEmpty()) return
@@ -85,7 +88,7 @@ internal fun SectionGrid(
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
-        val columns = ((maxWidth + gap) / (144.dp * density.fontScale.coerceAtLeast(1f) + gap)).toInt().coerceIn(1, 4)
+        val columns = ((maxWidth + gap) / (144.dp * cardScale * density.fontScale.coerceAtLeast(1f) + gap)).toInt().coerceIn(1, if (cardScale < 1f) 5 else 4)
         val width = with(density) {
             ((constraints.maxWidth - gap.roundToPx() * (columns - 1)) / columns - inset.roundToPx() * 2).coerceAtLeast(1)
         }
@@ -150,13 +153,15 @@ internal fun SectionGrid(
                                     selected = card.id
                                     savedIndex = index
                                     card.open()
-                                }.padding(inset),
+                                }.padding(inset * cardScale.coerceAtMost(1f)),
                         ) {
-                            SectionIcon(card.icon, card.updateLabel)
+                            SectionIcon(card.icon, card.updateLabel, reduceMotion, cardScale)
                             Spacer(Modifier.height(8.dp))
                             Text(titles[column], Modifier.fillMaxWidth().heightIn(min = titleHeight), style = titleStyle, color = TextMain)
-                            Spacer(Modifier.height(3.dp))
-                            Text(captions[column], Modifier.fillMaxWidth().heightIn(min = captionHeight), style = captionStyle, color = TextDim)
+                            if (captionsVisible) {
+                                Spacer(Modifier.height(3.dp))
+                                Text(captions[column], Modifier.fillMaxWidth().heightIn(min = captionHeight), style = captionStyle, color = TextDim)
+                            }
                         }
                     }
                     repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
@@ -167,14 +172,18 @@ internal fun SectionGrid(
 }
 
 @Composable
-private fun SectionIcon(icon: ImageVector, updateLabel: (@Composable () -> String?)?) {
+private fun SectionIcon(icon: ImageVector, updateLabel: (@Composable () -> String?)?, reduceMotion: Boolean, cardScale: Float) {
     val label = updateLabel?.invoke()
-    val size = Modifier.size(26.dp)
+    val size = Modifier.size(26.dp * cardScale)
     if (label == null) {
         Icon(icon, null, size, tint = TextMain)
         return
     }
 
+    if (reduceMotion) {
+        Icon(icon, null, size.semantics { stateDescription = label }, tint = Color(0xFF62DA96))
+        return
+    }
     // One two-second cycle. Only the icon layer changes, not the grid or its focus.
     val pulse = rememberInfiniteTransition(label = "release")
     val opacity = pulse.animateFloat(

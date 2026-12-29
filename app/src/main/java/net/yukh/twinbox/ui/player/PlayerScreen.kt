@@ -1,6 +1,7 @@
 package net.yukh.twinbox.ui.player
 
 import net.yukh.twinbox.ui.common.LocalAmbient
+import net.yukh.twinbox.ui.common.SilenceNavigation
 import net.yukh.twinbox.ui.common.wakeFocus
 import net.yukh.twinbox.ui.common.keepPresentationAwake
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -36,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -126,6 +128,15 @@ internal fun PlayerScreen(
     automatic: Boolean = false,
     temporary: TemporaryVideo? = null,
 ) {
+    if (channelId != null) {
+        val mode by repo.parental.mode.collectAsState()
+        if (mode == net.yukh.twinbox.data.PinMode.LOCKED &&
+            repo.sourceChannels.value.any { it.id == channelId && it.isAdult() }) {
+            LaunchedEffect(channelId) { onExit() }
+            return
+        }
+    }
+    SilenceNavigation()
     remember { PlayerUiState(temporary) }.Content(
         repo, proxy, channelId, shareId, smbPath, onExit, onSwitchChannel, onNext, networkMedia, queue, automatic,
     )
@@ -152,7 +163,14 @@ private class PlayerUiState(val temporary: TemporaryVideo?) {
     var rootFocused by mutableStateOf(false)
     var barFocused by mutableStateOf(false)
     var timerOpen by mutableStateOf(false)
+    var stopAtEnd by mutableStateOf(false)
+    var countdown by mutableStateOf<String?>(null)
+    var external by mutableStateOf<String?>(null)
+    var externalMenu by mutableStateOf(false)
+    var sidecars by mutableStateOf<List<String>>(emptyList())
     var scaleOpen by mutableStateOf(false)
+    var jumpOpen by mutableStateOf(false)
+    val jumpFocus = FocusRequester()
     var queueOpen by mutableStateOf(false)
     var keyTick by mutableIntStateOf(0)
     var backEaten by mutableStateOf(false)
@@ -215,12 +233,15 @@ private fun PlayerUiState.Content(
 
     var neighbors by remember(share, smbPath) { mutableStateOf(temporary?.previous to temporary?.next) }
     LaunchedEffect(share, smbPath) {
-        if (queue != null || share == null || smbPath == null) return@LaunchedEffect
+        if (share == null || smbPath == null) return@LaunchedEffect
         val dir = smbPath.substringBeforeLast('/', "")
         val items = repo.media.cached(share, dir) ?: runCatching { repo.media.list(share, dir) }.getOrNull()
             ?: return@LaunchedEffect
+        sidecars = subtitleFiles(smbPath, items)
+        if (queue != null) return@LaunchedEffect
         val current = items.firstOrNull { it.path == smbPath } ?: return@LaunchedEffect
-        val files = items.orderedBy(state.smbOrder).filter { it.isPlayable && it.isVideo == current.isVideo }
+        val ordering = state.folderLayouts[net.yukh.twinbox.data.favoriteKey(share.id, dir)]?.order ?: state.smbOrder
+        val files = items.orderedBy(ordering).filter { it.isPlayable && it.isVideo == current.isVideo }
         val index = files.indexOf(current)
         if (index >= 0) neighbors = files.getOrNull(index - 1)?.path to files.getOrNull(index + 1)?.path
     }
@@ -242,10 +263,16 @@ private fun PlayerUiState.Content(
     val format = remember(channelId, smbPath, networkMedia) {
         if (channelId == null) legacyFormat(smbPath, networkMedia) else null
     }
-    val legacy = remember { if (format != null) LegacyPlayer(context, !startChoice, format) else null }
+    val directory = if (shareId != null && smbPath != null)
+        shareId + "|" + smbPath.substringBeforeLast('/', "") else null
+    val audioOffset = state.audioDelayMs.coerceIn(-1000, 1000) * 1000L
+    val subOffset = state.subtitleDelayMs.coerceIn(-5000, 5000) * 1000L
+    val speed = if (filePlayback) state.speedPercent.coerceIn(50, 200) / 100f else 1f
+    val legacy = remember { if (format != null) LegacyPlayer(context, !startChoice, format, audioOffset, subOffset, speed) else null }
     val exo = remember {
         if (legacy != null) return@remember null
-        createPlayer(context, state.preferredAudio, iptvLoad, stream, rtsp, bufferSec * 1000, startChoice)
+        createPlayer(context, state.preferredAudio, iptvLoad, stream, rtsp, bufferSec * 1000, startChoice, audioOffset, subOffset)
+            .apply { if (speed != 1f) setPlaybackSpeed(speed) }
     }
 
     val playback = remember { legacy ?: Media3Playback(checkNotNull(exo)) }
@@ -326,10 +353,11 @@ private fun PlayerUiState.Content(
         }
     }
 
+    var backup by remember(channelId) { mutableStateOf(false) }
     fun playCurrent(conservativeStart: Boolean = false) {
         if (stoppedForStandby) return
         val url = when {
-            channel != null -> channel.url
+            channel != null -> if (backup) channel.backupUrl else channel.url
             networkMedia != null -> networkMedia.url
             share != null && smbPath != null -> smbUrl(smbPath)
             else -> null
@@ -407,19 +435,51 @@ private fun PlayerUiState.Content(
             temporaryStarted = false
             temporary.finish()
         } else savePosition()
-        if (queue != null) {
-            if (!queue.advance(queueGeneration, 1)) onExit()
+        if (stopAtEnd) {
+            onExit()
             return
         }
-        val next = neighbors.second
-        if (repo.state.value.autoNext && next != null) onNext(next) else onExit()
+        val next = if (queue != null) queue.peek(1) else neighbors.second.takeIf { repo.state.value.autoNext }
+        if (next != null) countdown = next else onExit()
+    }
+
+    LaunchedEffect(error, foreground, queueGeneration) {
+        if (queue != null && error.isNotBlank() && foreground && !startChoice && !stopAtEnd) {
+            delay(1200)
+            if (!queue.skipBroken(queueGeneration)) onExit()
+        }
+    }
+    countdown?.let { next ->
+        NextEpisode(next.substringAfterLast('/'), foreground, {
+            countdown = null
+            onExit()
+        }) {
+            countdown = null
+            if (queue != null) {
+                if (!queue.advance(queueGeneration, 1)) onExit()
+            } else onNext(next)
+        }
+    }
+
+    var audioRestored by remember(shareId, smbPath) { mutableStateOf(false) }
+    LaunchedEffect(tracks, directory, smbPath) {
+        if (audioRestored || directory == null) return@LaunchedEffect
+        val saved = repo.state.value.seriesAudio?.takeIf { it.directory == directory } ?: return@LaunchedEffect
+        val audio = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audio.size < 2) return@LaunchedEffect
+        val index = saved.matchAudio(audio)
+        if (index < 0) return@LaunchedEffect
+        audioRestored = true
+        if (index != currentAudio) {
+            if (legacy != null) legacy.pick(audio[index]) else applyTrack(checkNotNull(exo), audio[index])
+        }
     }
 
     if (legacy != null) DisposableEffect(legacy) {
         legacy.listen(
             onStarted = {
                 started = true
-                if (share != null) fileSession = repo.beginFilePlayback()
+                if (share != null) fileSession = repo.beginFilePlayback(shareId, smbPath)
             },
             onPlayingChanged = {
                 playing = it
@@ -447,7 +507,7 @@ private fun PlayerUiState.Content(
                 }
                 if (isPlaying && !startChoice && (share != null ||
                         (networkMedia != null && !rtsp && !exo.isCurrentMediaItemLive))) {
-                    fileSession = repo.beginFilePlayback()
+                    fileSession = repo.beginFilePlayback(shareId, smbPath)
                 }
             }
 
@@ -471,7 +531,7 @@ private fun PlayerUiState.Content(
                         val lang = f.language?.takeUnless { it.equals("und", true) }
                         val label = (if (audio) appText(R.string.audio) else appText(R.string.subtitles)) + (f.label ?: lang ?: appText(R.string.track_1_s, n))
                         val short = lang ?: f.label ?: "№$n"
-                        list += TrackChoice(label, short, type, tg, i)
+                        list += TrackChoice(label, short, type, tg, i, f.label.orEmpty(), lang.orEmpty())
                     }
                 }
                 tracks = list
@@ -519,6 +579,10 @@ private fun PlayerUiState.Content(
                     exo.prepare()
                     return
                 }
+                if (isTv && !backup && !channel?.backupUrl.isNullOrEmpty()) {
+                    unavailable = true
+                    return
+                }
                 if (isTv && !started) {
                     unavailable = true
                     return
@@ -551,7 +615,7 @@ private fun PlayerUiState.Content(
         }
     }
 
-    val playerOptionsOpen = timerOpen || scaleOpen || queueOpen
+    val playerOptionsOpen = jumpOpen || timerOpen || scaleOpen || queueOpen || countdown != null || externalMenu
     var deadline by remember { mutableLongStateOf(repo.sleepDeadlineMs.takeIf { it > SystemClock.elapsedRealtime() } ?: 0L) }
     LaunchedEffect(deadline) {
         if (deadline == 0L) return@LaunchedEffect
@@ -584,10 +648,12 @@ private fun PlayerUiState.Content(
 
     fun closeViewModes() {
         if (!phone) returnControl = when {
+            jumpOpen -> jumpFocus
             queueOpen -> queueFocus
             timerOpen -> timerFocus
             else -> viewModeFocus
         }
+        jumpOpen = false
         queueOpen = false
         timerOpen = false
         scaleOpen = false
@@ -635,6 +701,28 @@ private fun PlayerUiState.Content(
             .takeIf { channel in it } ?: channels
     }
 
+    val numbers = if (isTv) remember(order) { net.yukh.twinbox.ui.iptv.remoteNumbers(order) } else null
+    var consumedNumberKey by remember { mutableIntStateOf(-1) }
+    var digits by remember(channelId, foreground, state.playbackChannelGroup) { mutableStateOf("") }
+    var numberLabel by remember(channelId) { mutableStateOf("") }
+    LaunchedEffect(channelId, numbers) {
+        val number = numbers?.getOrNull(order.indexOfFirst { it.id == channelId }) ?: return@LaunchedEffect
+        if (number <= 0) return@LaunchedEffect
+        numberLabel = number.toString()
+        delay(1800)
+        numberLabel = ""
+    }
+    LaunchedEffect(digits, foreground, order) {
+        if (digits.isBlank() || !foreground) return@LaunchedEffect
+        delay(1100)
+        val target = numberedChannel(order, digits, numbers)
+        digits = ""
+        if (target != null && target != channel) {
+            listOpen = false
+            onSwitchChannel(target)
+        }
+    }
+
     fun neighbour(delta: Int): TvChannel? {
         if (order.isEmpty()) return null
         val cur = order.indexOf(channel)
@@ -673,9 +761,20 @@ private fun PlayerUiState.Content(
         if (!stoppedForStandby && !started && error.isBlank()) unavailable = true
     }
 
+    LaunchedEffect(error, unavailable) {
+        if (error.isNotBlank() || unavailable) repo.errors.record(
+            if (isTv || networkMedia != null) net.yukh.twinbox.data.Problem.LIVE else net.yukh.twinbox.data.Problem.FILE)
+    }
+
     LaunchedEffect(unavailable, listOpen, stoppedForStandby) {
         if (!unavailable || listOpen || stoppedForStandby) return@LaunchedEffect
         playback.stop()
+        if (!backup && channel != null && channel.backupUrl.isNotBlank() && channel.url != channel.backupUrl) {
+            backup = true
+            started = false
+            playCurrent()
+            return@LaunchedEffect
+        }
         val next = neighbour(repo.zapDirection)
         if (next == null || next == channel || skipChain >= minOf(10, order.size - 1)) {
             unavailable = false
@@ -705,7 +804,8 @@ private fun PlayerUiState.Content(
 
     fun step(direction: Int, large: Boolean = false) {
         if (isTv || startChoice || error.isNotBlank() || ((networkMedia != null || legacy != null) && !playback.canSeek)) return
-        val series = pendingSkip ?: SkipSteps(playback.currentPosition, large = large)
+        val series = pendingSkip ?: SkipSteps(playback.currentPosition, large = large,
+            normalSec = state.seekStep.coerceIn(5, 60), verticalMinutes = state.bigSeekMinutes.coerceIn(1, 15))
         pendingSkip = series.press(direction, large, playback.duration).takeUnless { it.count == 0 }
         if (!barFocused && overlay != PlayerOverlay.PINNED_INFO) overlay = PlayerOverlay.SEEK
         keyTick++
@@ -729,7 +829,24 @@ private fun PlayerUiState.Content(
         pendingSkip = null
     }
 
+    val choices = remember(tracks, sidecars, external) {
+        if (sidecars.isEmpty()) tracks else tracks + TrackChoice(
+            appText(R.string.other_subs), external?.substringAfterLast('/')?.take(8) ?: "SRT",
+            C.TRACK_TYPE_TEXT, null, Int.MIN_VALUE)
+    }
+    val visibleSubs = if (external != null) choices.count { it.type == C.TRACK_TYPE_TEXT } - 1 else currentSubs
     fun pickTrack(t: TrackChoice?) {
+        if (t?.type == C.TRACK_TYPE_TEXT && t.index == Int.MIN_VALUE) {
+            externalMenu = true
+            return
+        }
+        if (t == null || t.type == C.TRACK_TYPE_TEXT) external = null
+        if (t?.type == C.TRACK_TYPE_AUDIO && directory != null) {
+            audioRestored = true
+            val index = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }.indexOf(t)
+            if (index >= 0) repo.rememberSeriesAudio(net.yukh.twinbox.data.SeriesAudio(
+                directory, t.trackName, t.language, index))
+        }
         if (legacy != null) {
             legacy.pick(t)
             return
@@ -800,6 +917,37 @@ private fun PlayerUiState.Content(
             .focusRequester(focusRoot)
             .wakeFocus().onFocusChanged { rootFocused = it.isFocused }
             .onPreviewKeyEvent { e ->
+                if (isTv && !phone && !playerOptionsOpen && !startChoice && foreground) {
+                    val code = e.nativeKeyEvent.keyCode
+                    if (code == consumedNumberKey) {
+                        if (e.type == KeyEventType.KeyUp) consumedNumberKey = -1
+                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) consumedNumberKey = -1
+                        else return@onPreviewKeyEvent true
+                    }
+                    val digit = when (code) {
+                        in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 -> code - android.view.KeyEvent.KEYCODE_0
+                        in android.view.KeyEvent.KEYCODE_NUMPAD_0..android.view.KeyEvent.KEYCODE_NUMPAD_9 -> code - android.view.KeyEvent.KEYCODE_NUMPAD_0
+                        else -> -1
+                    }
+                    if (digit >= 0) {
+                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0)
+                            digits = (digits + digit).takeLast(5)
+                        return@onPreviewKeyEvent true
+                    }
+                    if (digits.isNotEmpty() && e.type == KeyEventType.KeyDown) {
+                        val target = numberedChannel(order, digits, numbers)
+                        digits = ""
+                        if (e.key == Key.Back) {
+                            consumedNumberKey = code
+                            return@onPreviewKeyEvent true
+                        }
+                        if (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter) {
+                            consumedNumberKey = code
+                            if (target != null && target != channel) { listOpen = false; onSwitchChannel(target) }
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
                 // Compose тратит BACK на увод фокуса с кнопки меню, и BackHandler его не видит.
                 if (e.key == Key.Back && (barFocused || backEaten || playerOptionsOpen)) {
                     if (e.type == KeyEventType.KeyDown) {
@@ -897,6 +1045,16 @@ private fun PlayerUiState.Content(
     ) {
         if (legacy != null) LegacySurface(legacy, awake, state.videoViewMode, capture)
         else VideoSurface(checkNotNull(exo), awake, videoSize, state.videoViewMode, state.subtitlePercent, state.subtitleColor, capture, iptv = isTv)
+        if (externalMenu) SubtitleFileDialog(sidecars, external, { externalMenu = false }) { path ->
+            pickTrack(null)
+            external = path
+            externalMenu = false
+        }
+        if (share != null) external?.let { path ->
+            ExternalCaptions(repo, share, path, playback, subOffset, state.subtitlePercent, controlsVisible) {
+                external = null
+            }
+        }
         // Жесты по видео (под OSD): тап — показать/скрыть, двойной — выход.
         // На телефоне в эфире: долгий тап — список, горизонтальный свайп — канал±.
         Box(
@@ -993,6 +1151,10 @@ private fun PlayerUiState.Content(
                 details
             } else quality
             val shownPosition = pendingSkip?.target(durationMs) ?: positionMs
+            val endsAt = if (filePlayback && durationMs > shownPosition && shownPosition >= 0) {
+                val end = System.currentTimeMillis() + ((durationMs - shownPosition) / speed.toDouble()).toLong()
+                appText(R.string.ends_at, android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(end)))
+            } else ""
             val program = channel?.let { epg.now(net.yukh.twinbox.iptv.M3u.epgKeys(it)) }
             val epgLine = program?.let { "${it.start.hhmm()}–${it.stop.hhmm()}  ${it.title}" }.orEmpty()
             val previousFile = (if (queue != null) queue.peek(-1) else neighbors.first)?.let { path -> { switchFile(path, forward = false) } }
@@ -1005,7 +1167,7 @@ private fun PlayerUiState.Content(
                     },
                     subtitle = when {
                         channel != null -> epgLine
-                        else -> share?.name.orEmpty()
+                        else -> endsAt.ifBlank { share?.name.orEmpty() }
                     },
                     logoUrl = channel?.logo.orEmpty(),
                     quality = displayedQuality,
@@ -1013,9 +1175,9 @@ private fun PlayerUiState.Content(
                     isLive = isTv,
                     positionMs = shownPosition,
                     durationMs = durationMs,
-                    tracks = tracks,
+                    tracks = choices,
                     currentAudio = currentAudio,
-                    currentSubs = currentSubs,
+                    currentSubs = visibleSubs,
                     onBack = {
                         exitPlayback()
                     },
@@ -1028,6 +1190,7 @@ private fun PlayerUiState.Content(
                     onStop = {
                         exitPlayback()
                     },
+                    onJump = if (!isTv && durationMs > 0 && playback.canSeek) ({ jumpOpen = true }) else null,
                     onSeek = { ms ->
                         pendingSkip = null
                         seekFile(playback.currentPosition, ms)
@@ -1059,7 +1222,8 @@ private fun PlayerUiState.Content(
                     playing = playing,
                     epgText = epgLine,
                     epgDesc = program?.desc.orEmpty(),
-                    quality = if (isTv || state.showStreamInfo) displayedQuality else "",
+                    quality = listOf(endsAt, displayedQuality.takeIf { isTv || state.showStreamInfo }.orEmpty())
+                        .filter { it.isNotBlank() }.joinToString(" · "),
                 )
                 if (!isTv) {
                     FileControls(
@@ -1067,11 +1231,13 @@ private fun PlayerUiState.Content(
                         playing = playing,
                         positionMs = shownPosition,
                         durationMs = durationMs,
-                        tracks = tracks,
+                        tracks = choices,
                         currentAudio = currentAudio,
-                        currentSubs = currentSubs,
+                        currentSubs = visibleSubs,
                         playFocus = playFocus,
                         queueFocus = queueFocus,
+                        jumpFocus = jumpFocus,
+                        onJump = if (durationMs > 0 && playback.canSeek) ({ jumpOpen = true }) else null,
                         timerFocus = timerFocus,
                         viewModeFocus = viewModeFocus,
                         onPreviousFile = previousFile,
@@ -1116,16 +1282,22 @@ private fun PlayerUiState.Content(
         val optionsActions: @Composable () -> Unit = {
             if (phone) PlayerOptionsBack(::closeViewModes)
         }
+        if (jumpOpen) JumpDialog(durationMs, ::closeViewModes) { ms ->
+            pendingSkip = null
+            seekFile(playback.currentPosition, ms, fast = false)
+            closeViewModes()
+        }
         if (queueOpen && queue != null) QueueDialog(queue, ::closeViewModes)
         if (timerOpen) {
             Box(Modifier.fillMaxSize().tvSafeAreaPadding()) {
                 val remaining = ((deadline - SystemClock.elapsedRealtime() + 59_999) / 60_000).coerceAtLeast(0)
                 val title = appText(R.string.sleep_timer) + if (remaining > 0) " · " + appText(R.string.timer_left, remaining) else ""
-                ChoiceScreen(title, listOf(0, 15, 30, 60, 90, 120), 0,
-                    label = { if (it == 0) appText(R.string.off) else appText(R.string.timer_minutes, it) },
+                ChoiceScreen(title, listOfNotNull(0, (-1).takeIf { filePlayback }, 15, 30, 60, 90, 120), if (stopAtEnd) -1 else 0,
+                    label = { when (it) { -1 -> appText(R.string.stop_at_end); 0 -> appText(R.string.off); else -> appText(R.string.timer_minutes, it) } },
                     showSelection = false, actions = optionsActions,
                 ) { minutes ->
-                    deadline = if (minutes == 0) 0L else SystemClock.elapsedRealtime() + minutes * 60_000L
+                    stopAtEnd = minutes == -1
+                    deadline = if (minutes <= 0) 0L else SystemClock.elapsedRealtime() + minutes * 60_000L
                     repo.sleepDeadlineMs = deadline
                     closeViewModes()
                 }
@@ -1140,9 +1312,14 @@ private fun PlayerUiState.Content(
             }
         }
 
+        if (digits.isNotEmpty() || numberLabel.isNotEmpty()) Box(Modifier.fillMaxSize().tvSafeAreaPadding(), contentAlignment = Alignment.TopEnd) {
+            Text(digits.ifEmpty { numberLabel }, color = Color.White, fontSize = 26.sp,
+                modifier = Modifier.padding(20.dp).background(Color(0xDA101010)).padding(12.dp))
+        }
         if (listOpen && isTv) {
             ChannelListOverlay(
                 channels = order,
+                remoteNumbers = numbers,
                 selectedIndex = order.indexOf(channel),
                 epgNow = { ch -> epg.now(net.yukh.twinbox.iptv.M3u.epgKeys(ch))?.title.orEmpty() },
                 onPick = { ch -> listOpen = false; onSwitchChannel(ch) },
@@ -1160,6 +1337,8 @@ data class TrackChoice(
     val type: Int,
     val group: androidx.media3.common.TrackGroup?,
     val index: Int,
+    val trackName: String = "",
+    val language: String = "",
 )
 
 private fun applyTrack(exo: ExoPlayer, choice: TrackChoice) {
@@ -1170,6 +1349,14 @@ private fun applyTrack(exo: ExoPlayer, choice: TrackChoice) {
             androidx.media3.common.TrackSelectionOverride(checkNotNull(choice.group), listOf(choice.index)),
         )
         .build()
+}
+
+internal fun numberedChannel(
+    order: List<TvChannel>, digits: String,
+    numbers: IntArray? = net.yukh.twinbox.ui.iptv.remoteNumbers(order),
+): TvChannel? {
+    val number = digits.toIntOrNull()?.takeIf { it > 0 } ?: return null
+    return order.getOrNull(numbers?.indexOf(number) ?: -1)?.takeUnless { it.isAdult() }
 }
 
 internal fun qualityClass(w: Int, h: Int) = when {
@@ -1344,6 +1531,8 @@ private fun createPlayer(
     rtsp: Boolean,
     buffer: Int,
     startChoice: Boolean,
+    audioOffsetUs: Long,
+    subOffsetUs: Long,
 ): ExoPlayer {
     val isTv = iptvLoad != null
     // IPTV uses the shared measured bandwidth estimate across channel switches.
@@ -1361,7 +1550,9 @@ private fun createPlayer(
         if (preferredAudio.isNotBlank()) params.setPreferredAudioLanguage(preferredAudio)
         setParameters(params)
     }
-    return ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+    val renderers = if (audioOffsetUs == 0L && subOffsetUs == 0L) DefaultRenderersFactory(context)
+        else SyncRenderers(context, audioOffsetUs, subOffsetUs)
+    return ExoPlayer.Builder(context, renderers.setEnableDecoderFallback(true))
         .setTrackSelector(selector)
         .setBandwidthMeter(
             if (isTv) DefaultBandwidthMeter.getSingletonInstance(context)

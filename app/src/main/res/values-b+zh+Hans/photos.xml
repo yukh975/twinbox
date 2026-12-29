@@ -4,6 +4,10 @@
     <string name="ph_settings">照片和幻灯片</string>
     <string name="ph_list">列表视图</string>
     <string name="ph_grid">照片网格</string>
+    <string name="ph_read_dates">正在读取拍摄日期… %1$d / %2$d</string>
+    <string name="ph_position">打开照片文件夹时</string>
+    <string name="ph_remember">记住上次位置</string>
+    <string name="ph_from_start">始终从头开始</string>
     <string name="ph_last">上次查看的照片</string>
     <string name="ph_show">幻灯片播放</string>
     <string name="ph_stop">停止幻灯片</string>
@@ -55,9 +59,11 @@
     <string name="ph_volume">音乐音量</string>
     <string name="ph_timer">定时结束幻灯片</string>
     <string name="ph_min">%1$d 分钟</string>
+    <string name="ph_home_frame">相框</string>
     <string name="ph_frame">数码相框</string>
     <string name="ph_auto">启动时播放幻灯片</string>
     <string name="ph_auto_hint">优先于上次观看的频道和启动页面。</string>
+    <string name="ph_frame_shuffle">相框随机播放</string>
     <string name="ph_clock">显示时钟</string>
     <string name="section_reset">重置设置</string>
     <string name="section_confirm">要恢复“%1$s”的默认设置吗？</string>

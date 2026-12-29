@@ -184,6 +184,7 @@ class AboutStageOneTest {
             compose.waitUntil(5000) {
                 compose.onAllNodesWithText("Twinbox $version").fetchSemanticsNodes().isNotEmpty()
             }
+            compose.onNodeWithText("Twinbox " + BuildConfig.VERSION_NAME).assertExists()
             compose.onNodeWithText("Twinbox $version").performScrollTo().assertIsDisplayed()
             compose.runOnIdle { back.onBackPressed() }
             compose.waitForIdle()

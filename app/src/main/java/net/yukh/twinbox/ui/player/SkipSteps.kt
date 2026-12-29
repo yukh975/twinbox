@@ -7,6 +7,8 @@ internal data class SkipSteps(
     val large: Boolean = false,
     // Switching step size moves the preview origin, but playback has not sought yet.
     val startPosition: Long = origin,
+    val normalSec: Int = 10,
+    val verticalMinutes: Int = 5,
 ) {
     fun press(direction: Int, large: Boolean = this.large, duration: Long = 0L) =
         if (large == this.large) copy(count = count + direction)
@@ -15,17 +17,17 @@ internal data class SkipSteps(
     fun target(duration: Long): Long {
         val n = kotlin.math.abs(count)
         val seconds = when {
-            large -> n * VERTICAL_STEP_SECONDS
+            large -> n * verticalMinutes * 60L
             n < normalSteps.size -> normalSteps[n]
             else -> normalSteps.last() * (n - normalSteps.lastIndex + 1L)
         }
-        val offset = if (count < 0) -seconds else seconds
+        val scaled = if (large) seconds else seconds * normalSec / 10L
+        val offset = if (count < 0) -scaled else scaled
         return (origin + offset * 1000L).coerceIn(0L, if (duration > 0) duration else Long.MAX_VALUE)
     }
 
     companion object {
         const val DELAY_MS = 750L
-        private const val VERTICAL_STEP_SECONDS = 5L * 60
         private val normalSteps = longArrayOf(0, 10, 30, 60, 180, 300, 600, 1800)
     }
 }

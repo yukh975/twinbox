@@ -16,6 +16,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.yukh.twinbox.data.AppRepo
 import net.yukh.twinbox.data.AppState
+import net.yukh.twinbox.data.HomeSection
 import net.yukh.twinbox.data.ResumeCard
 import net.yukh.twinbox.data.Share
 import net.yukh.twinbox.data.favoriteKey
@@ -128,6 +129,28 @@ class ChannelNavigationTest {
             down(hasText(file), hasText("Folder 1"))
             checkAfterResume(withResume.copy(favorites = emptyList()), favorite.name)
             checkAfterResume(withResume.copy(favorites = emptyList(), favoriteChannels = emptyList()), recent.name)
+
+            focusAbout()
+            val reordered = withResume.copy(
+                shelfOrder = listOf(HomeSection.RECENT, HomeSection.FAVORITES, HomeSection.CONTINUE, HomeSection.FOLDERS),
+                cardSize = 80, cardCaptions = false, showClock = false,
+            )
+            compose.runOnIdle { state.value = reordered }
+            focusAbout()
+            down(about, hasText(recent.name))
+            down(hasText(recent.name), hasText(favorite.name))
+            down(hasText(favorite.name), resume)
+            compose.onNode(resume).performKeyInput { pressKey(Key.DirectionRight) }
+            up(close, hasText(favorite.name))
+            up(hasText(favorite.name), hasText(recent.name))
+            up(hasText(recent.name), about)
+            compose.runOnIdle {
+                state.value = reordered.copy(hiddenSections = setOf(HomeSection.FAVORITES), favorites = emptyList())
+            }
+            down(about, hasText(recent.name))
+            down(hasText(recent.name), resume)
+            up(resume, hasText(recent.name))
+            up(hasText(recent.name), about)
         } finally { scope.cancel() }
     }
 

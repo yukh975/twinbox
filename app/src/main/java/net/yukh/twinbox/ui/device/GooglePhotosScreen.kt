@@ -175,7 +175,11 @@ private fun Gallery(repo: AppRepo, proxy: SmbProxy, picker: PhotosPicker, items:
         return
     }
     if (request != null) {
-        PhotoViewer(repo, proxy, request, store, temporary = photos,
+        PhotoViewer(repo, proxy, request, store, temporary = selection.slides,
+            clipSource = { file ->
+                val movie = items[file.item.path.toInt()]
+                proxy.urlFor("video.mp4", { picker.videoLength(movie) }) { picker.video(movie, it) }
+            },
             onDisplayed = { selected = selection.rows.indexOf(it.path.toInt()) }) { viewer = null }
         return
     }

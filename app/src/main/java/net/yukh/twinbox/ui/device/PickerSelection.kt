@@ -28,6 +28,14 @@ internal class PickerSelection(
             PhotoMetadata(item.width, item.height, item.taken, item.camera))
     }
     val playable = videoIds.filter { items[it].ready }.map { it.toString() }
+    val slides by lazy { (photos + playable.map { path ->
+        val movie = items[path.toInt()]
+        val clip = SmbItem(movie.name, path, false, mtime = movie.created)
+        PhotoFile(source, if (clip.isVideo) clip else clip.copy(name = movie.name + ".mp4"))
+    }).sortedWith { left, right ->
+        val order = if (photoOrder == PhotoOrder.NAME) byName else byDate.then(byName)
+        order.compare(left.item.path.toInt(), right.item.path.toInt())
+    } }
     val progress = playable.mapIndexed { index, path ->
         path to TemporaryVideo(playable.getOrNull(index - 1), playable.getOrNull(index + 1))
     }.toMap()

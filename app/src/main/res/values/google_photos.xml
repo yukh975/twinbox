@@ -3,7 +3,7 @@
     <string name="gp_hint">Choose photos and videos with your phone via QR code.</string>
     <string name="gp_scan">Scan with your phone</string>
     <string name="gp_match">Check that the codes match, sign in with Google and confirm your selection. The QR code is valid for 5 minutes.</string>
-    <string name="gp_waiting">Select photos and videos on your phone and tap Done.</string>
+    <string name="gp_waiting">On your phone, search Google Photos by album name. Select the photos or videos you want, then tap Done.</string>
     <string name="gp_temporary">Temporary selection · Back disconnects this TV</string>
     <string name="gp_disconnect">Disconnect</string>
     <string name="gp_expired">This session has ended. Scan a new QR code to reconnect.</string>

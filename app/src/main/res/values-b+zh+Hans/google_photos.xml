@@ -3,7 +3,7 @@
     <string name="gp_hint">用手机扫描二维码选择照片和视频。</string>
     <string name="gp_scan">用手机扫码</string>
     <string name="gp_match">核对代码，登录 Google 账号并确认选择。二维码有效期为 5 分钟。</string>
-    <string name="gp_waiting">在手机上选择照片和视频，然后点按“完成”。</string>
+    <string name="gp_waiting">在手机上的 Google 相册中搜索相册名称，勾选要查看的照片和视频，然后点按“完成”。</string>
     <string name="gp_temporary">临时访问 · 按返回键可断开电视连接</string>
     <string name="gp_disconnect">断开连接</string>
     <string name="gp_expired">会话已结束。请扫描新的二维码重新连接。</string>

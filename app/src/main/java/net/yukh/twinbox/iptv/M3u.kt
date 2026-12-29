@@ -15,9 +15,14 @@ data class TvChannel(
     val number: Int? = null,
     val catchupUrl: String = "",
     val playlistId: String = "",
+    val backupUrl: String = "",
 )
 
 private val adultGroup = Regex("18\\+|взросл|xxx|adult", RegexOption.IGNORE_CASE)
+
+// Provider order changes at refresh. The positional playback id is not a visibility key.
+internal val TvChannel.visibilityKey: String
+    get() = listOf(playlistId, group, epgIds.firstOrNull().orEmpty(), name).joinToString("\u001f")
 
 internal fun String.isAdultGroup() = adultGroup.containsMatchIn(this)
 
@@ -59,6 +64,7 @@ object M3u {
         var epgUrl = ""
         var groupFromTag = ""
         var localGuide = ""
+        var defaultArchive = ""
         var pending: String? = null
         var idx = 0
 
@@ -67,6 +73,7 @@ object M3u {
             when {
                 line.startsWith("#EXTM3U") -> {
                     val attrs = attributes(line)
+                    defaultArchive = attrs["catchup-source"].orEmpty()
                     epgUrl = epgUrl.ifBlank {
                         attrs["x-tvg-url"] ?: attrs["url-tvg"] ?: attrs["tvg-url"] ?: ""
                     }
@@ -75,15 +82,16 @@ object M3u {
                 }
                 line.startsWith("#EXTINF") -> {
                     val attrs = attributes(line)
-                    // 0: tvg-name, 1: tvg-id, 2: logo, 3: group, 4: chno, 5: catchup, 6: title
+                    // 0: tvg-name, 1: tvg-id, 2: logo, 3: group, 4: chno, 5: catchup, 6: title, 7: backup
                     pending = listOf(
                         attrs["tvg-name"].orEmpty(),
                         attrs["tvg-id"].orEmpty(),
                         attrs["tvg-logo"].orEmpty(),
                         attrs["group-title"].orEmpty(),
                         attrs["tvg-chno"].orEmpty(),
-                        attrs["catchup-source"].orEmpty(),
+                        attrs["catchup-source"] ?: defaultArchive,
                         extinfTitle(line),
+                        (attrs["backup-url"] ?: attrs["tvg-backup"]).orEmpty(),
                     ).joinToString("\u0001")
                 }
                 line.startsWith("#EXTGRP:") -> groupFromTag = line.substringAfter(':').trim()
@@ -111,6 +119,9 @@ object M3u {
                                 .map(String::trim).filter(String::isNotEmpty).distinct(),
                             number = parts.getOrNull(4)?.toIntOrNull(),
                             catchupUrl = parts.getOrNull(5).orEmpty(),
+                            backupUrl = parts.getOrNull(7)?.takeIf {
+                                it.startsWith("https://", true) || it.startsWith("http://", true)
+                            }.orEmpty(),
                             playlistId = playlistId,
                         )
                         pending = null
@@ -199,4 +210,24 @@ object M3u {
             val value = match.groupValues[2].ifEmpty { match.groupValues[3] }
             match.groupValues[1].lowercase() to value
         }
+}
+
+internal fun TvChannel.archive(program: Program?, now: Long): String? {
+    if (program == null || program.stop > now || program.stop <= program.start || catchupUrl.isBlank()) return null
+    val start = program.start / 1000
+    val end = program.stop / 1000
+    var path = catchupUrl
+    for ((name, value) in mapOf("utc" to start, "start" to start, "utcend" to end, "end" to end,
+        "duration" to end - start, "offset" to now / 1000 - start, "lutc" to now / 1000, "now" to now / 1000)) {
+        path = path.replace("$" + "{$name}", value.toString()).replace("{$name}", value.toString())
+    }
+    return runCatching {
+        val uri = java.net.URI(url)
+        val target = when {
+            path.startsWith("&") -> url + path
+            path.startsWith("?") -> url.substringBefore('?') + path
+            else -> uri.resolve(path).toString()
+        }
+        target.takeIf { it != url && java.net.URI(it).scheme?.lowercase() in setOf("http", "https") }
+    }.getOrNull()
 }

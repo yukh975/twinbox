@@ -2,6 +2,9 @@ package net.yukh.twinbox.ui.settings
 
 import net.yukh.twinbox.R
 import net.yukh.twinbox.appText
+import net.yukh.twinbox.data.checkBackupSpace
+import net.yukh.twinbox.data.BackupSpace
+import net.yukh.twinbox.data.Problem
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -98,7 +101,11 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
                 action()
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: BackupSpace) {
+                repo.errors.record(Problem.STORAGE)
+                message = appText(R.string.diag_storage)
             } catch (e: CloudBackup.Failure) {
+                repo.errors.record(Problem.BACKUP)
                 message = when (e.status) {
                     404 -> appText(R.string.backup_not_found_check_the_code)
                     429 -> appText(R.string.too_many_requests_you_can_create)
@@ -106,6 +113,7 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
                     else -> failure
                 }
             } catch (_: Exception) {
+                repo.errors.record(Problem.BACKUP)
                 message = failure
             } finally {
                 busy = false
@@ -116,8 +124,15 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
         if (uri != null && phase == Phase.SAVE && code.isNotEmpty()) {
             runTask(appText(R.string.could_not_save_the_backup_check)) {
                 withContext(Dispatchers.IO) {
+                    context.checkBackupSpace()
                     val bytes = SettingsBackup.encode(repo.state.value, code.toCharArray())
-                    checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                    val output = checkNotNull(resolver.openFileDescriptor(uri, "wt"))
+                    android.os.ParcelFileDescriptor.AutoCloseOutputStream(output).use { stream ->
+                        // Cloud document providers may only supply a pipe, without a filesystem size.
+                        val stat = runCatching { android.system.Os.fstatvfs(output.fileDescriptor) }.getOrNull()
+                        if (stat != null && stat.f_blocks > 0L && stat.f_bavail * stat.f_frsize < bytes.size) throw BackupSpace()
+                        stream.write(bytes)
+                    }
                 }
                 phase = Phase.DONE
                 message = appText(R.string.backup_saved_keep_the_code_separate)
@@ -171,12 +186,15 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
             when (phase) {
                 Phase.MENU -> {
                     Text(appText(R.string.backups_include_iptv_smb_passwords_favorites), color = TextMain)
-                    Text(appText(R.string.cloud_yukh_net_stores_the_encrypted), color = TextDim)
+                    Text(appText(R.string.backup_storage_hint, CloudBackup.HOST), color = TextDim)
                     PillButton(appText(R.string.create_cloud_backup), {
                         lastAction = 0
                         reset()
                         runTask(appText(R.string.could_not_save_the_backup_check_16)) {
-                            code = withContext(Dispatchers.IO) { CloudBackup.create(repo.state.value) }
+                            code = withContext(Dispatchers.IO) {
+                                context.checkBackupSpace()
+                                CloudBackup.create(repo.state.value)
+                            }
                             cloud = true
                             phase = Phase.DONE
                             message = appText(R.string.the_backup_is_available)
@@ -198,6 +216,14 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
                         lastAction = 3
                         runCatching { open.launch(arrayOf("*/*")) }.onFailure { message = appText(R.string.no_file_picker_is_available_on) }
                     }, focusRequester = primary.takeIf { lastAction == 3 })
+                    if (repo.restorePoint.exists) PillButton(appText(R.string.rollback_settings), {
+                        lastAction = 4
+                        reset()
+                        runTask(appText(R.string.could_not_restore_settings)) {
+                            snapshot = withContext(Dispatchers.IO) { repo.restorePoint.read() }
+                            phase = Phase.REVIEW
+                        }
+                    }, focusRequester = primary.takeIf { lastAction == 4 })
                 }
                 Phase.SAVE, Phase.DONE -> {
                     if (code.isNotBlank()) {
@@ -247,6 +273,7 @@ fun BackupScreen(repo: AppRepo, onBack: () -> Unit) {
                     Text(appText(R.string.backup_from) + DateFormat.getDateTimeInstance().format(Date(copy.createdAt)), color = TextMain)
                     Text(appText(R.string.playlists_1_s_smb_servers_2, copy.state.playlists.size, copy.state.servers.size, copy.state.favoriteChannels.size), color = TextMain)
                     Text(appText(R.string.your_current_settings_passwords_and_watch), color = Accent)
+                    Text(appText(R.string.rollback_note), color = TextDim)
                     PillButton(appText(R.string.replace_settings), {
                         runTask(appText(R.string.could_not_restore_settings)) {
                             repo.restoreSettings(copy)

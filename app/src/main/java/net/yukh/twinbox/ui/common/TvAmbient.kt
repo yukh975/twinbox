@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.withResumed
 
 internal val LocalAmbient = staticCompositionLocalOf<TvAmbient?> { null }
@@ -42,7 +43,31 @@ internal class WakeTarget(val view: View) {
 }
 
 /** Activity-scoped. Only a real system dream should suppress keys or replay focus. */
-internal class TvAmbient : BroadcastReceiver() {
+internal class TvAmbient(
+    private val playEffect: ((View, Int) -> Unit)? = null,
+) : BroadcastReceiver() {
+    private val navigation = NavigationSound()
+    private var silentScreens = 0
+    private var soundEnabled = false
+    private var tick: NavigationTick? = null
+
+    fun enableSounds(enabled: Boolean) {
+        if (soundEnabled == enabled) return
+        soundEnabled = enabled
+        cancelNavigation()
+        tick?.close()
+        tick = if (enabled && playEffect == null) NavigationTick() else null
+    }
+
+    fun enterViewer() {
+        cancelNavigation()
+        silentScreens++
+    }
+
+    fun leaveViewer() {
+        silentScreens--
+    }
+
     val keys = WakeKeys()
     var sleeping by mutableStateOf(false)
         private set
@@ -59,8 +84,23 @@ internal class TvAmbient : BroadcastReceiver() {
         ContextCompat.registerReceiver(context, this, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    fun consume(event: KeyEvent) = keys.consume(event.downTime,
-        event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+    fun consume(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (keys.consume(event.downTime, down && event.repeatCount == 0)) return true
+        if (down && soundEnabled && silentScreens == 0 && !sleeping && !restoring) {
+            val source = last?.takeIf { it.focused && it.view.hasWindowFocus() }
+            navigation.press(event.keyCode, source?.view?.windowToken, event.eventTime)
+        }
+        return false
+    }
+
+    private fun moved(view: View) {
+        val effect = navigation.moved(view.windowToken, SystemClock.uptimeMillis()) ?: return
+        if (!soundEnabled || silentScreens != 0 || sleeping || restoring || !view.hasWindowFocus()) return
+        if (playEffect != null) playEffect(view, effect) else playNavigationSound(view, effect, tick)
+    }
+
+    fun cancelNavigation() = navigation.clear()
 
     fun attach(target: WakeTarget) { targets.add(target) }
     fun detach(target: WakeTarget) {
@@ -68,13 +108,16 @@ internal class TvAmbient : BroadcastReceiver() {
         if (last === target) last = null
     }
     fun selected(target: WakeTarget) {
-        if (!sleeping && !restoring) last = target
+        if (sleeping || restoring) return
+        if (last !== target) moved(target.view)
+        last = target
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_DREAMING_STARTED -> {
                 if (sleeping) return
+                cancelNavigation()
                 keys.start()
                 sleeping = true
                 restoring = false
@@ -119,8 +162,12 @@ internal class TvAmbient : BroadcastReceiver() {
 }
 
 @Composable
-internal fun TvAmbientHost(ambient: TvAmbient?, content: @Composable () -> Unit) {
+internal fun TvAmbientHost(ambient: TvAmbient?, navigationSounds: Boolean = true, content: @Composable () -> Unit) {
     if (ambient == null) { content(); return }
+    LifecycleStartEffect(ambient, navigationSounds) {
+        ambient.enableSounds(navigationSounds)
+        onStopOrDispose { ambient.enableSounds(false) }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(ambient, ambient.restoring) {
         if (ambient.restoring) {
@@ -131,6 +178,16 @@ internal fun TvAmbientHost(ambient: TvAmbient?, content: @Composable () -> Unit)
         }
     }
     CompositionLocalProvider(LocalAmbient provides ambient, content = content)
+}
+
+/** Covers the whole viewer, including its dialogs and controls, until it leaves composition. */
+@Composable
+internal fun SilenceNavigation() {
+    val ambient = LocalAmbient.current ?: return
+    DisposableEffect(ambient) {
+        ambient.enterViewer()
+        onDispose { ambient.leaveViewer() }
+    }
 }
 
 // A Compose dialog owns a separate window. Key events there bypass Activity.dispatchKeyEvent.

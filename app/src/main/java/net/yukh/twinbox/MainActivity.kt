@@ -1,5 +1,9 @@
 package net.yukh.twinbox
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+import kotlinx.coroutines.flow.map
+
 import net.yukh.twinbox.ui.common.TvAmbient
 import net.yukh.twinbox.update.NoticeCheck
 import net.yukh.twinbox.update.ReleaseNotices
@@ -17,6 +21,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -120,6 +127,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        net.yukh.twinbox.iptv.Reminders.open(this, intent)
         handleView(intent)
         if (BuildConfig.SELF_UPDATE) ApkInstaller.handleStatus(this, intent)
     }
@@ -139,6 +147,12 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
         ambient?.consume(event) == true || super.dispatchKeyEvent(event)
+
+    override fun onStop() {
+        ambient?.cancelNavigation()
+        (application as TwinboxApp).repo.parental.lock()
+        super.onStop()
+    }
 
     override fun onDestroy() {
         ambient?.let { unregisterReceiver(it) }
@@ -160,6 +174,7 @@ class MainActivity : ComponentActivity() {
         }
         super.onCreate(savedInstanceState)
         appResources = resources
+        if (savedInstanceState == null) net.yukh.twinbox.iptv.Reminders.open(this, intent)
         // ответ установщика, если приложение перезапущено им после обновления
         if (BuildConfig.SELF_UPDATE) ApkInstaller.handleStatus(this, intent)
         requestedOrientation = if (isTvContext(this)) {
@@ -207,18 +222,29 @@ class MainActivity : ComponentActivity() {
                     if (available) openUpdate = true
                 }
             }
-            TwinboxTheme {
-                TvAmbientHost(ambient) {
-                    AppNavHost(
-                        repo, proxy, updater,
-                        release = { release?.value },
-                        checkRelease = { checkNotNull(notices).checkNow() },
-                        notices = notices,
-                        updateAvailable = hasUpdate,
-                        openUpdate = openUpdate,
-                        onOpenUpdate = { openUpdate = true },
-                        onUpdateOpened = { openUpdate = false },
-                    )
+            val textScale by remember(repo) { repo.state.map { it.interfaceScale }.distinctUntilChanged() }
+                .collectAsStateWithLifecycle(repo.state.value.interfaceScale)
+            val navigationSounds by remember(repo) { repo.state.map { it.navigationSounds }.distinctUntilChanged() }
+                .collectAsStateWithLifecycle(repo.state.value.navigationSounds)
+            TwinboxTheme(textScale) {
+                TvAmbientHost(ambient, navigationSounds) {
+                    Box(Modifier.fillMaxSize()) {
+                        AppNavHost(
+                            repo, proxy, updater,
+                            release = { release?.value },
+                            checkRelease = { checkNotNull(notices).checkNow() },
+                            notices = notices,
+                            updateAvailable = hasUpdate,
+                            openUpdate = openUpdate,
+                            onOpenUpdate = { openUpdate = true },
+                            onUpdateOpened = { openUpdate = false },
+                        )
+                        val action by repo.pendingUndo.collectAsStateWithLifecycle()
+                        action?.let { removal ->
+                            PillButton(appText(R.string.undo_removal), { repo.undoRemoval(removal) },
+                                Modifier.align(Alignment.BottomCenter).padding(24.dp))
+                        }
+                    }
                 }
             }
         }
@@ -232,6 +258,8 @@ object Routes {
     const val APPEARANCE = "appearance"
     const val STORAGE = "storage"
     const val HOME_SECTIONS = "home-sections"
+    const val AUDIO_DELAY = "audio-delay"
+    const val FAVORITE_ORDER = "favorite-order"
     const val AUDIO_LANGUAGE = "audio-language"
     const val SMB_SORT = "smb-sort"
     const val HOME = "home"
@@ -343,7 +371,12 @@ fun AppNavHost(
         nav.navigate(Routes.UPDATE) { launchSingleTop = true }
         onUpdateOpened()
     }
-    NavHost(nav, startDestination = Routes.HOME) {
+    val reduceMotion by remember(repo) { repo.state.map { it.reduceMotion }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(repo.state.value.reduceMotion)
+    NavHost(nav, startDestination = Routes.HOME,
+        enterTransition = { if (reduceMotion) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.fadeIn() },
+        exitTransition = { if (reduceMotion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut() },
+    ) {
         menuDestination(Routes.HOME) { entry ->
             val homeState by repo.state.collectAsStateWithLifecycle()
             var exiting by remember { mutableStateOf(false) }
@@ -369,10 +402,9 @@ fun AppNavHost(
                     activity.allowAutoPlay = false
                     return@LaunchedEffect
                 }
-                val frame = initial.photos.frame
-                if (initial.photos.autoFrame && frame != null && initial.shares.any { it.id == frame.shareId }) {
+                initial.frameRequest(automatic = true)?.let { request ->
                     activity.allowAutoPlay = false
-                    viewPhotos(PhotoRequest(frame, show = true, recursive = initial.photos.recursive, automatic = true))
+                    viewPhotos(request)
                     return@LaunchedEffect
                 }
                 val channel = if (initial.autoPlayLast && name != null && HomeSection.IPTV !in initial.hiddenSections) {
@@ -404,6 +436,7 @@ fun AppNavHost(
                 onTv = { nav.navigate(Routes.TV) },
                 onGuide = { nav.navigate(Routes.GUIDE) },
                 onDevice = { nav.navigate(Routes.DEVICE) },
+                onFrame = ::viewPhotos,
                 onSmb = { nav.navigate(Routes.SMB) },
                 onDlna = { nav.navigate(Routes.DLNA) },
                 onOpenLink = { nav.navigate(Routes.OPEN_LINK) },
@@ -435,7 +468,7 @@ fun AppNavHost(
             }
         }
         menuDestination(Routes.GUIDE) {
-            GuideScreen(repo) { channel ->
+            GuideScreen(repo, ::playNetworkMedia) { channel ->
                 repo.rememberPosition(channel.id, null, "")
                 nav.navigate(Routes.channel(channel.id))
             }
@@ -552,11 +585,20 @@ fun AppNavHost(
         menuDestination(Routes.STORAGE) { net.yukh.twinbox.ui.settings.StorageScreen(repo) }
         menuDestination(Routes.HOME_SECTIONS) { HomeSectionsScreen(repo) }
         menuDestination(Routes.SMB_SORT) {
-            ChoiceScreen(appText(R.string.smb_sort), SmbOrder.entries, repo.state.value.smbOrder, ::sortLabel) {
+            ChoiceScreen(appText(R.string.smb_sort), listOf(SmbOrder.NAME, SmbOrder.DATE, SmbOrder.SIZE), repo.state.value.smbOrder, ::sortLabel) {
                 repo.setSmbOrder(it)
                 nav.popBackStack()
             }
         }
+        menuDestination(Routes.AUDIO_DELAY) {
+            ChoiceScreen(appText(R.string.sync_audio), (-1000..1000 step 50).toList(),
+                repo.state.value.audioDelayMs.coerceIn(-1000, 1000) / 50 * 50,
+                { net.yukh.twinbox.ui.settings.audioDelayLabel(it) }) {
+                repo.setAudioDelay(it)
+                nav.popBackStack()
+            }
+        }
+        menuDestination(Routes.FAVORITE_ORDER) { net.yukh.twinbox.ui.settings.FavoriteOrderScreen(repo) }
         menuDestination(Routes.AUDIO_LANGUAGE) {
             val languages = listOf("", "ru", "en", "zh", "de", "fr", "es", "it", "ja", "ko", "uk", "hy")
             ChoiceScreen(appText(R.string.preferred_audio), languages, repo.state.value.preferredAudio, ::audioLabel) {
@@ -696,6 +738,18 @@ fun AppNavHost(
                     nav.navigate(Routes.file(id, next)) { popUpTo(Routes.PLAYER) { inclusive = true } }
                 },
             )
+        }
+    }
+    net.yukh.twinbox.ui.iptv.ReminderObserver(repo) { channel ->
+        activity?.allowAutoPlay = false
+        repo.rememberPosition(channel.id, null, "")
+        val current = nav.currentBackStackEntry?.destination?.route
+        nav.navigate(Routes.channel(channel.id)) {
+            // Returning from live TV must not restart a previous file or slideshow.
+            if (current == Routes.PLAYER || current == Routes.NETWORK_PLAYER ||
+                current == Routes.PLAY_ALL || current == Routes.PHOTO_VIEWER) {
+                popUpTo(current) { inclusive = true }
+            }
         }
     }
 }

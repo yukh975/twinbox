@@ -32,6 +32,10 @@ object SettingsBackup {
         require(state.playlistHours in PLAYLIST_PERIODS && state.guideHours in GUIDE_PERIODS)
         require(state.osdSeconds in OSD_SECONDS && state.subtitlePercent in SUBTITLE_SIZES)
         require(state.startSection == null || state.startSection in START_SECTIONS)
+        require(state.cardSize in 80..125 && state.interfaceScale in 85..130 && state.continueCount in 1..10)
+        require(state.speedPercent in 50..200 && state.subtitleDelayMs in -5000..5000)
+        require(state.seekStep in 5..60 && state.bigSeekMinutes in 1..15)
+        require(state.folderLayouts.size <= 200 && state.slidePositions.size <= 100)
         state.validatePhotos()
         require(state.resume.values.all { it >= 0 })
         return state.copy(
@@ -39,6 +43,7 @@ object SettingsBackup {
             servers = state.servers.map { it.copy(error = "", lastUsed = 0) },
             playbackChannelGroup = "",
             resumeCard = null,
+            seriesAudio = null,
         )
     }
 

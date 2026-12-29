@@ -17,7 +17,6 @@ import jcifs.smb.SmbException
 import jcifs.smb.NtStatus
 import java.io.FileNotFoundException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import net.yukh.twinbox.data.Share
 import net.yukh.twinbox.data.SmbOrder
@@ -36,10 +35,14 @@ internal fun Throwable.isMissingDirectory(): Boolean =
     }
 
 // SmbClient already returns natural name order. Stable sorting preserves it for ties.
-internal fun List<SmbItem>.orderedBy(order: SmbOrder): List<SmbItem> =
+internal fun List<SmbItem>.orderedBy(order: SmbOrder, captures: Map<String, Long> = emptyMap()): List<SmbItem> =
     when (order) {
         SmbOrder.NAME -> this
         SmbOrder.DATE -> sortedWith(compareByDescending<SmbItem> { it.isDir }.thenByDescending { it.mtime })
+        SmbOrder.DATE_ASC -> sortedWith(compareByDescending<SmbItem> { it.isDir }.thenBy { it.mtime })
+        SmbOrder.TAKEN -> sortedWith(compareByDescending<SmbItem> { it.isDir }.thenBy {
+            if (it.isDir) 0L else captures[it.path] ?: it.mtime.takeIf { ms -> ms > 0 } ?: Long.MAX_VALUE
+        })
         SmbOrder.SIZE -> sortedWith(compareByDescending<SmbItem> { it.isDir }.thenByDescending { it.size })
     }
 
@@ -55,6 +58,7 @@ data class SmbItem(
     val isAudio: Boolean get() = !isDir && ext in AUDIO_EXT
     val isPhoto: Boolean get() = !isDir && ext in PHOTO_EXT
     val isPlayable: Boolean get() = isVideo || isAudio
+    val isSubtitle: Boolean get() = !isDir && ext in setOf("srt", "ass", "vtt")
 
     companion object {
         val PHOTO_EXT = setOf("jpg", "jpeg", "jpe", "png", "webp", "heic", "heif", "avif", "bmp", "gif")
@@ -120,13 +124,22 @@ object SmbClient {
      * сначала.
      */
     fun stream(share: Share, path: String, start: Long): InputStream {
+        return ReconnectingStream(start) { offset -> openStream(share, path, offset) }
+    }
+
+    private fun openStream(share: Share, path: String, start: Long): InputStream {
         val f = file(share, path)
         if (start <= 0) return f.openInputStream()
         val length = f.length()
         if (start >= length) return java.io.ByteArrayInputStream(ByteArray(0))
         val raf = jcifs.smb.SmbRandomAccessFile(f, "r")
-        raf.seek(start)   // SMB2 offset — без перекачки с начала (замер: ~20-40 мс)
-        return RandomAccessFileInputStream(raf, length)
+        try {
+            raf.seek(start)
+            return RandomAccessFileInputStream(raf, length, start)
+        } catch (e: IOException) {
+            runCatching { raf.close() }
+            throw e
+        }
     }
 
     private val dirCache = object : LinkedHashMap<String, List<SmbItem>>(64, 0.75f, true) {
@@ -182,7 +195,7 @@ object SmbClient {
 
     suspend fun watchableTree(
         share: Share, root: SmbItem,
-        listing: suspend (Share, String) -> List<SmbItem> = ::list,
+        listing: suspend (Share, String) -> List<SmbItem> = { source, path -> list(source, path) },
     ): Set<String> {
         val paths = mutableSetOf(root.path)
         val folders = ArrayDeque(listOf(root.path))
@@ -200,66 +213,46 @@ object SmbClient {
         return paths
     }
 
-    /** Читаем только данные контейнера по смещениям. Полный файл на устройство не копируется. */
-    suspend fun mediaInfo(share: Share, item: SmbItem): SmbMediaInfo? = withContext(Dispatchers.IO) {
-        val jobContext = coroutineContext
+    /** A single SMB handle for all metadata probes and keyframe seeks in one request. */
+    internal suspend fun <T> withMediaSource(
+        share: Share, item: SmbItem, read: (MediaDataSource) -> T,
+    ): T = withContext(Dispatchers.IO) {
         val remote = file(share, item.path)
         try {
             val handle = jcifs.smb.SmbRandomAccessFile(remote, "r")
             try {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    val source = object : MediaDataSource() {
-                        private val length = item.size.takeIf { it > 0 } ?: handle.length()
-                        private val block = ByteArray(64 * 1024)
-                        private var blockStart = -1L
-                        private var blockSize = 0
-                        private var remaining = 4 * 1024 * 1024
-
-                        override fun getSize() = length
-
-                        @Synchronized
-                        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                            if (size == 0) return 0
-                            if (!jobContext.isActive || position < 0 || position >= length) return -1
-                            if (position < blockStart || position >= blockStart + blockSize) {
-                                if (remaining <= 0) throw IOException(appText(R.string.file_metadata_read_limit_exceeded))
-                                handle.seek(position)
-                                val bytes = minOf(block.size.toLong(), remaining.toLong(), length - position).toInt()
-                                blockSize = handle.read(block, 0, bytes)
-                                if (blockSize <= 0) return -1
-                                remaining -= blockSize
-                                blockStart = position
-                            }
-                            val start = (position - blockStart).toInt()
-                            val count = minOf(size, blockSize - start)
-                            block.copyInto(buffer, offset, start, start + count)
-                            return count
-                        }
-
-                        override fun close() = Unit
-                    }
-                    val info = runCatching {
-                        retriever.setDataSource(source)
-                        SmbMediaInfo(
-                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 },
-                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?.takeIf { it > 0 },
-                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.takeIf { it > 0 },
-                        )
-                    }.getOrNull()
-                    if (info?.durationMs != null && (!item.isVideo || info.width != null && info.height != null)) {
-                        info
-                    } else {
-                        runCatching { trackInfo(source, info) }.getOrNull() ?: info
-                    }
-                } finally {
-                    retriever.release()
+                val length = item.size.takeIf { it > 0 } ?: handle.length()
+                val source = SmbMediaSource(length, coroutineContext) { position, block, count ->
+                    handle.seek(position)
+                    handle.read(block, 0, count)
                 }
+                read(source)
             } finally {
                 handle.close()
             }
         } finally {
             remote.close()
+        }
+    }
+
+    suspend fun mediaInfo(share: Share, item: SmbItem): SmbMediaInfo? = withMediaSource(share, item) { source ->
+        val retriever = MediaMetadataRetriever()
+        try {
+            val info = runCatching {
+                retriever.setDataSource(source)
+                SmbMediaInfo(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 },
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?.takeIf { it > 0 },
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.takeIf { it > 0 },
+                )
+            }.getOrNull()
+            if (info?.durationMs != null && (!item.isVideo || info.width != null && info.height != null)) {
+                info
+            } else {
+                runCatching { trackInfo(source, info) }.getOrNull() ?: info
+            }
+        } finally {
+            retriever.release()
         }
     }
 
@@ -305,6 +298,11 @@ object SmbClient {
      */
     suspend fun listShares(host: String, domain: String, user: String, password: String): List<String> =
         withContext(Dispatchers.IO) {
+            if ("://" in host) {
+                val source = net.yukh.twinbox.data.Share("", "", host, domain = domain, user = user, password = password)
+                net.yukh.twinbox.net.RemoteFolder(source).list("")
+                return@withContext listOf(if (host.startsWith("http", true)) "WebDAV" else host.substringBefore(':').uppercase())
+            }
             val ctx = ctxFor(host.trim(), domain, user, password)
             SmbFile("smb://${host.trim().trim('/', ' ')}/", ctx).listFiles()
                 .map { it.name.trimEnd('/') }

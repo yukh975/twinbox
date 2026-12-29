@@ -101,10 +101,30 @@ private const val OK_HELD = 2
 fun channelsInGroup(channels: List<TvChannel>, group: String, favorites: List<String>, recent: List<String>): List<TvChannel> =
     when (group) {
         ALL_CHANNELS -> channels.filterNot { it.isAdult() }
-        FAVORITE_CHANNELS -> favorites.toSet().let { fav -> channels.filter { it.name in fav && !it.isAdult() } }
+        FAVORITE_CHANNELS -> {
+            val rank = favorites.withIndex().associate { it.value to it.index }
+            channels.filter { it.name in rank && !it.isAdult() }.sortedBy { rank[it.name] }
+        }
         RECENT_CHANNELS -> recent.mapNotNull { n -> channels.firstOrNull { it.name == n && !it.isAdult() } }
         else -> channels.filter { it.group == group }
     }
+
+// Preserve usable provider numbers, assigning free numbers to duplicates and plain M3U rows.
+internal fun remoteNumbers(channels: List<TvChannel>): IntArray {
+    val used = HashSet<Int>()
+    val result = IntArray(channels.size)
+    channels.forEachIndexed { i, ch ->
+        val n = ch.number
+        if (!ch.isAdult() && n != null && n in 1..99999 && used.add(n)) result[i] = n
+    }
+    var next = 1
+    for (i in result.indices) if (result[i] == 0 && !channels[i].isAdult()) {
+        next = maxOf(i + 1, next)
+        while (next in used) next++
+        result[i] = next++
+    }
+    return result
+}
 
 private fun searchKey(s: String) = s.trim().lowercase().replace('ё', 'е')
 
@@ -218,11 +238,13 @@ fun ChannelListScreen(
     val pad = screenContentPad()
     val groupWidth = (LocalConfiguration.current.screenWidthDp.dp * 0.28f).coerceAtMost(300.dp)
     val tv = isTvDevice()
+    val numbers = if (tv && !searching && current != RECENT_CHANNELS)
+        remember(visible) { remoteNumbers(visible) } else null
     val chipState = rememberLazyListState()
     LaunchedEffect(current, searching, tv) {
         if (tv || searching) return@LaunchedEffect
         val index = groups.indexOf(current).coerceAtLeast(0)
-        chipState.animateScrollToItem(index)
+        if (state.reduceMotion) chipState.scrollToItem(index) else chipState.animateScrollToItem(index)
     }
 
     fun selectGroup(g: String) {
@@ -316,6 +338,7 @@ fun ChannelListScreen(
                     },
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (!state.hideAdultCategories) net.yukh.twinbox.ui.settings.PinControl(repo, header = true)
                     PillButton(appText(R.string.refresh), refreshAll, focusRequester = headerFocus)
                 }
             }
@@ -343,6 +366,7 @@ fun ChannelListScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     PillButton(appText(R.string.refresh), refreshAll)
+                    if (!state.hideAdultCategories) net.yukh.twinbox.ui.settings.PinControl(repo, header = true)
                 }
             }
         }
@@ -434,6 +458,7 @@ fun ChannelListScreen(
                         itemsIndexed(visible, key = { _, c -> c.id }) { index, ch ->
                             ChannelRow(
                                 ch, nowLine(ch),
+                                rowNumber = numbers?.get(index)?.takeIf { it > 0 },
                                 favorite = ch.name in state.favoriteChannels,
                                 focusRequester = if (index == focusIndex) channelFocus else null,
                                 onFocused = { focusId = ch.id },
@@ -491,6 +516,7 @@ fun ChannelListScreen(
                         itemsIndexed(visible, key = { _, c -> c.id }) { index, ch ->
                             ChannelRow(
                                 ch, nowLine(ch),
+                                rowNumber = numbers?.get(index)?.takeIf { it > 0 },
                                 favorite = ch.name in state.favoriteChannels,
                                 compact = true,
                                 focusRequester = null,
@@ -559,6 +585,7 @@ private fun GroupRow(
 private fun ChannelRow(
     ch: TvChannel,
     now: String,
+    rowNumber: Int?,
     favorite: Boolean,
     compact: Boolean = false,
     focusRequester: FocusRequester?,
@@ -577,7 +604,7 @@ private fun ChannelRow(
     ) { focused ->
         if (tv || ch.number != null) {
             Text(
-                ch.number?.toString().orEmpty(),
+                (rowNumber ?: ch.number)?.toString().orEmpty(),
                 modifier = Modifier.width(if (compact) 36.dp else 52.dp),
                 fontSize = if (compact) 13.sp else 16.sp,
                 color = if (focused) Accent else TextDim,

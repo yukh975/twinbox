@@ -20,7 +20,8 @@ import org.videolan.libvlc.util.VLCVideoLayout
 import java.util.concurrent.Executors
 
 /** One instance per legacy file. No native player is initialized on the IPTV or Media3 path. */
-internal class LegacyPlayer(context: Context, autoPlay: Boolean, format: String) : FilePlayback {
+internal class LegacyPlayer(context: Context, autoPlay: Boolean, format: String, private val audioOffsetUs: Long = 0,
+    private val subOffsetUs: Long = 0, private val speed: Float = 1f) : FilePlayback {
     private val windowsVideo = format == "wmv" || format == "asf"
     private val app = context.applicationContext
     private var deferFonts = true
@@ -70,6 +71,9 @@ internal class LegacyPlayer(context: Context, autoPlay: Boolean, format: String)
         listener = MediaPlayer.EventListener { event ->
             when (event.type) {
                 Event.Playing -> {
+                    if (audioOffsetUs != 0L) native.setAudioDelay(audioOffsetUs)
+                    if (subOffsetUs != 0L) native.setSpuDelay(subOffsetUs)
+                    if (speed != 1f && native.rate != speed) native.setRate(speed)
                     if (!started) {
                         started = true
                         if (initialTime > 0) native.setTime(initialTime, false)
@@ -148,7 +152,7 @@ internal class LegacyPlayer(context: Context, autoPlay: Boolean, format: String)
         items.orEmpty().filter { it.id >= 0 }.mapIndexed { i, track ->
             val prefix = appText(if (type == C.TRACK_TYPE_AUDIO) R.string.audio else R.string.subtitles)
             val label = track.name?.takeIf { it.isNotBlank() } ?: appText(R.string.track_1_s, i + 1)
-            TrackChoice(prefix + label, label.takeIf { it.length <= 6 } ?: "№${i + 1}", type, null, track.id)
+            TrackChoice(prefix + label, label.takeIf { it.length <= 6 } ?: "№${i + 1}", type, null, track.id, label)
         }
 
     fun pick(track: TrackChoice?) {

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +31,9 @@ import net.yukh.twinbox.iptv.PlaylistLoader
 import net.yukh.twinbox.iptv.TvChannel
 import net.yukh.twinbox.iptv.isAdult
 import net.yukh.twinbox.iptv.visibleChannels
+import net.yukh.twinbox.iptv.visibilityKey
 import net.yukh.twinbox.smb.SmbMediaCache
+import net.yukh.twinbox.smb.SmbItem
 import java.io.File
 import java.net.NoRouteToHostException
 import java.net.UnknownHostException
@@ -44,19 +47,34 @@ import java.util.Locale
  * В памяти держим разобранные каналы и программу передач, на диск — настройки и кэш.
  */
 class AppRepo(private val context: Context, appScope: CoroutineScope) {
+    private val undo = RemovalWindow(appScope)
+    internal val pendingUndo get() = undo.pending
+
+    @Synchronized
+    internal fun undoRemoval(action: RemovedItem) {
+        if (undo.consume(action)) update(action.restore)
+    }
+
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     val media = MediaFiles(context)
+    internal val errors = ErrorLog(context)
     val photoStore = PhotoStore(context.cacheDir, media::list) { media.stream(it.share, it.item.path, 0) }
     private val prefs = PrefsStore(context)
+    internal val restorePoint = RestorePoint(context)
     private val _state = MutableStateFlow(prefs.load())
     val state: StateFlow<AppState> = _state.asStateFlow()
 
+    internal val parental = ParentalPin(java.io.File(context.noBackupFilesDir, "iptv-parental"))
     private val _channels = MutableStateFlow<List<TvChannel>>(emptyList())
+    internal val sourceChannels = _channels.asStateFlow()
     val channels: StateFlow<List<TvChannel>> = combine(
         _channels,
-        _state.map { it.hideAdultCategories }.distinctUntilChanged(),
-    ) { channels, hideAdultCategories ->
-        channels.visibleChannels(hideAdultCategories)
+        _state.map { Triple(it.hideAdultCategories, it.hiddenChannels, it.hiddenGroups) }.distinctUntilChanged(),
+        parental.mode,
+    ) { all, (adult, ids, groups), pin ->
+        val visible = all.visibleChannels(adult || pin == PinMode.LOCKED)
+        if (ids.isEmpty() && groups.isEmpty()) visible
+        else visible.filterNot { it.group in groups || (ids.isNotEmpty() && it.visibilityKey in ids) }
     }.stateIn(appScope, SharingStarted.Eagerly, emptyList())
 
     private val _epg = MutableStateFlow(Epg.EMPTY)
@@ -97,6 +115,16 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
     private var fileSession = 0L
     val smbMediaCache = SmbMediaCache(context.cacheDir)
 
+    init {
+        appScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val cutoff = now - CACHE_LIFETIME_MS
+            photoStore.trim(state.value.photos.cacheMb, now)
+            epgLock.withLock { guideCache.expire(cutoff) }
+            smbMediaCache.expire(cutoff)
+        }
+    }
+
     /** Сразу, в том же кадре, что и OK: строка в настройках не должна молчать. */
     fun notePlaylistSync() {
         _sync.value = SyncState(running = true, text = appText(R.string.refreshing_playlists), failed = false)
@@ -112,6 +140,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
             changed.copy(resumeCard = null)
         } else changed
         if (next == current) return
+        if (next.shares != current.shares) undo.clear()
         if (next.resumeCard != current.resumeCard) previews.select(next.resumeCard)
         _state.value = next
         prefs.save(next)
@@ -125,7 +154,10 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
                 val restored = snapshot.state.copy(shares = snapshot.state.shares.filterNot { source ->
                     source.local || local.any { it.id == source.id }
                 } + local)
+                restorePoint.write(_state.value, restored)
                 check(prefs.save(restored)) { appText(R.string.could_not_save_settings) }
+                fileSession++
+                undo.clear()
                 photoStore.clear()
                 playlistLoader.clearForRestore()
                 net.yukh.twinbox.smb.SmbClient.clearForRestore()
@@ -147,8 +179,10 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
             StorageItem.GUIDE to guideCache.bytes,
             StorageItem.LOGOS to (context.imageLoader.diskCache?.size ?: 0L),
             StorageItem.SMB to smbMediaCache.bytes,
+            StorageItem.THUMBNAILS to photoStore.bytes,
+            StorageItem.PREVIEW to previews.bytes(),
             StorageItem.CHANNEL_HISTORY to state.value.recentChannels.size.toLong(),
-            StorageItem.FILE_HISTORY to (state.value.resume.size + state.value.watched.size).toLong(),
+            StorageItem.FILE_HISTORY to (state.value.resume.keys + state.value.watched + state.value.viewedAt.keys).size.toLong(),
         )
     }
 
@@ -165,9 +199,13 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
                 context.imageLoader.memoryCache?.clear()
             }
             StorageItem.SMB -> smbMediaCache.clear()
+            StorageItem.THUMBNAILS -> photoStore.clear()
+            StorageItem.PREVIEW -> previews.clear()
             else -> synchronized(this@AppRepo) {
-                val next = state.value.clearHistory(item)
+                val previous = state.value
+                val next = previous.clearHistory(item)
                 check(prefs.save(next))
+                if (previous != next) undo.offer(previous.undoHistory(item))
                 if (item == StorageItem.FILE_HISTORY) previews.select(null)
                 _state.value = next
             }
@@ -180,11 +218,21 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         } ?: 0L, System.currentTimeMillis()))
     }
 
-    fun setPhotos(settings: PhotoSettings) = update { it.copy(photos = settings) }
+    fun setPhotos(settings: PhotoSettings) = update { state ->
+        val next = state.copy(photos = settings)
+        if (state.photos.rememberPhotoPosition == settings.rememberPhotoPosition) next
+        else next.copy(lastPhotos = state.lastPhotos.filterKeys(next::remembersPhotoPosition))
+    }
 
-    fun rememberPhoto(ref: PhotoRef) = update {
-        val key = favoriteKey(ref.shareId, ref.folder)
-        it.copy(lastPhotos = it.lastPhotos + (key to ref.path))
+    fun rememberPhoto(ref: PhotoRef, slideshow: String? = null) = update {
+        it.withPhotoPosition(ref, slideshow)
+    }
+
+    fun starPhoto(ref: PhotoRef) = update { state ->
+        val next = state.toggleStar(ref)
+        if (state.favoritePhoto(ref)) undo.offer(undoList(state.photoAlbums, next.photoAlbums,
+            { it.photoAlbums }, { copy(photoAlbums = it) }))
+        next
     }
 
     fun newAlbum(name: String, ref: PhotoRef) = update {
@@ -229,8 +277,46 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
 
     fun setAutoPlayLast(enabled: Boolean) = update { it.copy(autoPlayLast = enabled) }
     fun setStreamInfo(enabled: Boolean) = update { it.copy(showStreamInfo = enabled) }
-    fun setPreferredAudio(code: String) = update { it.copy(preferredAudio = code) }
+    fun setPreferredAudio(code: String) = update { it.copy(preferredAudio = code, seriesAudio = null) }
+    fun setAudioDelay(ms: Int) = update { it.copy(audioDelayMs = ms.coerceIn(-1000, 1000)) }
+    fun rememberSeriesAudio(track: SeriesAudio) = update { it.copy(seriesAudio = track) }
     fun setSmbOrder(order: SmbOrder) = update { it.copy(smbOrder = order) }
+    fun cardSize(percent: Int) = update { it.copy(cardSize = percent.coerceIn(80, 125)) }
+    fun captions(show: Boolean) = update { it.copy(cardCaptions = show) }
+    fun interfaceScale(percent: Int) = update { it.copy(interfaceScale = percent.coerceIn(85, 130)) }
+    fun speed(percent: Int) = update { it.copy(speedPercent = percent.coerceIn(50, 200)) }
+    fun subtitleDelay(ms: Int) = update { it.copy(subtitleDelayMs = ms.coerceIn(-5000, 5000)) }
+    fun seekStep(sec: Int) = update { it.copy(seekStep = sec.coerceIn(5, 60)) }
+    fun bigStep(min: Int) = update { it.copy(bigSeekMinutes = min.coerceIn(1, 15)) }
+    fun folderLayout(key: String, layout: FolderLayout?) = update { st ->
+        val other = st.folderLayouts - key
+        val next = st.copy(folderLayouts = if (layout == null || layout == FolderLayout()) other else
+            (other.toList().takeLast(199).toMap() + (key to layout)))
+        if (next.remembersPhotoPosition(key)) next else next.copy(lastPhotos = next.lastPhotos - key)
+    }
+
+    fun markFolderVideos(share: Share, path: String, items: List<SmbItem>, seen: Boolean) {
+        val videos = items.filter { it.isVideo }.mapTo(hashSetOf()) { resumeKey(share.id, it.path) }
+        if (videos.isEmpty()) return
+        update { st ->
+            val next = st.copy(watched = if (seen) st.watched + videos else st.watched - videos, resume = st.resume - videos)
+            next.withFolderWatch(share.id, path, items) { media.cached(share, it) }
+        }
+    }
+    internal fun toggleVisibility(key: String, category: Boolean) = update { st ->
+        val original = if (category) st.hiddenGroups else st.hiddenChannels
+        val next = if (key in original) original - key else original + key
+        if (category) st.copy(hiddenGroups = next) else st.copy(hiddenChannels = next)
+    }
+
+    fun continueCount(count: Int) = update { it.copy(continueCount = count.coerceIn(1, 10)) }
+
+    fun setNavigationSounds(enabled: Boolean) = update { it.copy(navigationSounds = enabled) }
+    fun showClock(show: Boolean) = update { it.copy(showClock = show) }
+    fun moveShelf(section: HomeSection, delta: Int) = update { it.moveShelf(section, delta) }
+    fun moveCard(id: String, delta: Int) = update { it.copy(homeOrder = it.homeOrder.moveCard(id, delta)) }
+    fun reduceMotion(value: Boolean) = update { it.copy(reduceMotion = value) }
+
     fun toggleSection(section: HomeSection) = update {
         val hidden = it.hiddenSections
         it.copy(hiddenSections = if (section in hidden) hidden - section else hidden + section,
@@ -258,8 +344,21 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
 
     fun setHideAdultCategories(hide: Boolean) = update { it.copy(hideAdultCategories = hide) }
 
+    fun moveFavorite(name: String, delta: Int) = update { st ->
+        val ordered = st.favoriteChannels.distinct().toMutableList()
+        val index = ordered.indexOf(name)
+        if (index < 0 || index + delta !in ordered.indices) st
+        else {
+            ordered.add(index + delta, ordered.removeAt(index))
+            st.copy(favoriteChannels = ordered)
+        }
+    }
+
     fun toggleFavoriteChannel(name: String) = update { st ->
-        st.copy(favoriteChannels = if (name in st.favoriteChannels) st.favoriteChannels - name else st.favoriteChannels + name)
+        val old = st.favoriteChannels
+        val next = if (name in old) old - name else old + name
+        if (name in old) undo.offer(undoList(old, next, { it.favoriteChannels }, { copy(favoriteChannels = it) }))
+        st.copy(favoriteChannels = next)
     }
 
     fun addRecentChannel(channel: TvChannel) = update { st ->
@@ -345,10 +444,14 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
         st.mapPhotoRefs { it.copy(shareId = renamed(it.shareId)) }.copy(
             servers = st.servers.map { if (it.id == server.id) server else it },
             shares = shares,
+            seriesAudio = st.seriesAudio?.let { it.copy(directory = renamedFolder(it.directory)) },
             favorites = st.favorites.map(::renamedFolder).distinct(),
             favoriteFolderPaths = st.favoriteFolderPaths.mapKeys { (key, _) -> renamedFolder(key) },
             lastShareId = st.lastShareId?.let(::renamed),
             smbFolderPaths = st.smbFolderPaths.mapKeys { (id, _) -> renamed(id) },
+            viewedAt = st.viewedAt.mapKeys { renamedFolder(it.key) },
+            dismissedVideos = st.dismissedVideos.mapTo(mutableSetOf(), ::renamedFolder),
+            folderLayouts = st.folderLayouts.mapKeys { renamedFolder(it.key) },
             resumeCard = st.resumeCard?.let { it.copy(key = renamedFolder(it.key)) },
             resume = st.resume.mapKeys { (key, _) -> renamed(key.substringBefore('|')) + "|" + key.substringAfter('|') },
             watched = st.watched.map { key -> renamed(key.substringBefore('|')) + "|" + key.substringAfter('|') }.toSet(),
@@ -373,6 +476,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
             shares = st.shares.filterNot { it.id in gone },
             favorites = st.favorites.filter { it.substringBefore('|') !in gone },
             favoriteFolderPaths = st.favoriteFolderPaths.filterKeys { it.substringBefore('|') !in gone },
+            seriesAudio = st.seriesAudio?.takeUnless { it.directory.substringBefore('|') in gone },
             lastShareId = st.lastShareId?.takeUnless { it in gone },
             smbFolderPaths = st.smbFolderPaths - gone,
             resume = st.resume.filterKeys { it.substringBefore('|') !in gone },
@@ -420,6 +524,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
 
     fun removeShare(id: String) = update { st ->
         st.mapPhotoRefs { ref -> ref.takeUnless { it.shareId == id } }.copy(
+            seriesAudio = st.seriesAudio?.takeUnless { it.directory.substringBefore('|') == id },
             shares = st.shares.filterNot { it.id == id },
             favorites = st.favorites.filterNot { it.substringBefore('|') == id },
             favoriteFolderPaths = st.favoriteFolderPaths.filterKeys { it.substringBefore('|') != id },
@@ -455,8 +560,15 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
     }
 
     fun toggleFavorite(key: String) = update { st ->
+        val old = st.favorites
+        val next = if (key in old) old - key else old + key
+        val path = st.favoriteFolderPaths[key]
+        if (key in old) undo.offer(undoList(old, next, { it.favorites }, {
+            copy(favorites = it, favoriteFolderPaths = if (path == null) favoriteFolderPaths
+                else favoriteFolderPaths + (key to path))
+        }))
         st.copy(
-            favorites = if (key in st.favorites) st.favorites - key else st.favorites + key,
+            favorites = next,
             favoriteFolderPaths = st.favoriteFolderPaths - key,
         )
     }
@@ -480,16 +592,31 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
     /** Drop only this shortcut and its preview. Ignore a late save from the stopped player. */
     @Synchronized
     internal fun dismissResumeCard(card: ResumeCard) {
-        if (state.value.resumeCard != card) return
+        val primary = state.value.resumeCard == card
+        if (!primary && (state.value.continueCount == 1 || card.key !in state.value.resume)) return
+        undo.offer(RemovedItem(file = true) { st ->
+            if (card.key !in st.resume) st else st.copy(
+                resumeCard = if (primary && st.resumeCard == null) card else st.resumeCard,
+                dismissedVideos = st.dismissedVideos - card.key)
+        })
         fileSession++
-        update { it.copy(resumeCard = null) }
+        update { it.copy(resumeCard = if (primary) null else it.resumeCard,
+            dismissedVideos = it.dismissedVideos.intersect(it.resume.keys) + card.key) }
     }
 
     /** Starting a file consumes the home shortcut, never another file's seek position. */
     @Synchronized
-    internal fun beginFilePlayback(): Long {
+    internal fun beginFilePlayback(shareId: String? = null, path: String? = null): Long {
+        if (pendingUndo.value?.file == true) undo.clear()
         fileSession++
-        update { it.copy(resumeCard = null) }
+        update { st ->
+            if (shareId == null || path == null) st.copy(resumeCard = null)
+            else {
+                val key = resumeKey(shareId, path)
+                val times = (st.viewedAt - key) + (key to System.currentTimeMillis())
+                st.copy(resumeCard = null, viewedAt = if (times.size > 5000) times.toList().takeLast(5000).toMap() else times)
+            }
+        }
         return fileSession
     }
 
@@ -506,6 +633,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
             } ?: ResumeCard(key, kotlin.random.Random.nextLong())
             st.copy(
                 resumeCard = card,
+                dismissedVideos = st.dismissedVideos - key,
                 resume = (st.resume - key) + (key to positionMs),
                 watched = st.watched.filterNot { it == key || key.startsWith("$it/") }.toSet(),
             )
@@ -515,7 +643,20 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
 
     fun markWatched(shareId: String?, path: String?) = update { st ->
         val key = resumeKey(shareId, path)
-        st.copy(resume = st.resume - key, watched = st.watched + key)
+        val next = st.copy(resume = st.resume - key, watched = st.watched + key)
+        val folder = path?.substringBeforeLast('/', "").orEmpty()
+        val share = st.shares.firstOrNull { it.id == shareId && !it.local }
+        if (share == null || folder.isEmpty()) return@update next
+        val children = media.cached(share, folder) ?: return@update next
+        next.withFolderWatch(share.id, folder, children) { media.cached(share, it) }
+    }
+
+    internal fun refreshFolderWatch(share: Share, folder: String, items: List<SmbItem>) {
+        if (share.local || folder.isEmpty()) return
+        update { st ->
+            if (st.shares.none { it.id == share.id }) st
+            else st.withFolderWatch(share.id, folder, items) { media.cached(share, it) }
+        }
     }
 
     fun clearResume(shareId: String?, path: String?) = update { st ->
@@ -548,6 +689,7 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
                 showCachedChannels(_state.value.playlists)
                 restoreGuide()
                 if (!awaitNetwork()) {
+                    errors.record(Problem.PLAYLIST)
                     _sync.value = SyncState(text = appText(R.string.no_network_connection), failed = true)
                     return
                 }
@@ -555,6 +697,8 @@ class AppRepo(private val context: Context, appScope: CoroutineScope) {
             val playlistError = runCatching { refreshPlaylists(force) }.exceptionOrNull()?.let(::shortSyncError)
             _sync.value = SyncState(running = true, text = appText(R.string.refreshing_guide), phase = SyncPhase.GUIDE)
             val epgError = runCatching { refreshEpg(force) }.exceptionOrNull()?.let(::shortSyncError)
+            if (playlistError != null) errors.record(Problem.PLAYLIST)
+            if (epgError != null) errors.record(Problem.GUIDE)
             val failed = playlistError != null || epgError != null || _epg.value.channels.isEmpty()
             val text = when {
                 playlistError != null && epgError != null -> "$playlistError · $epgError"

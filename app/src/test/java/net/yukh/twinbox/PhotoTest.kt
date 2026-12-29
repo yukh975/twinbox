@@ -3,12 +3,28 @@ package net.yukh.twinbox
 import kotlinx.serialization.json.Json
 import net.yukh.twinbox.data.*
 import net.yukh.twinbox.smb.SmbItem
+import net.yukh.twinbox.ui.photos.PhotoLaunch
 import net.yukh.twinbox.ui.photos.SlideDeck
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.random.Random
 
 class PhotoTest {
+    @Test fun datesUseLocalMonthAndKeepTimeOnlyWhenPresent() {
+        val ru = java.util.Locale.forLanguageTag("ru")
+        val day = checkNotNull(photoStamp("2001:09:24"))
+        assertEquals("24 сентября 2001", day.display(ru))
+        assertEquals("September 24, 2001", day.display(java.util.Locale.US))
+        assertEquals("2001年9月24日", day.display(java.util.Locale.SIMPLIFIED_CHINESE))
+        val full = checkNotNull(photoStamp("2001:09:24 15:20:00"))
+        assertEquals("24 сентября 2001, 15:20:00", full.display(ru))
+        assertEquals(full, photoStamp("2001-09-24 15:20:00"))
+        assertTrue(day.millis() < full.millis())
+        assertEquals(day, photoStamp("2001:09:24   :  :  "))
+        assertNull(photoStamp("2001:02:29 00:00:00"))
+        assertNull(photoStamp("0000:00:00 00:00:00"))
+    }
+
     @Test fun sortDevicePickerWithoutOpeningCloudFiles() = kotlinx.coroutines.runBlocking {
         val old = Json.decodeFromString<LocalPick>("""{"uri":"content://media/a","name":"a.jpg","size":0}""")
         assertEquals(0L, old.takenMs)
@@ -24,6 +40,34 @@ class PhotoTest {
         assertTrue(sorted.all { it.original?.taken != null })
     }
 
+    @Test fun folderPreferencesReadLegacyBackupsAndCanInheritEachField() {
+        val old = Json.decodeFromString<FolderLayout>("""{"order":"NAME","grid":false}""")
+        assertEquals(FolderLayout(SmbOrder.NAME, false), old)
+        assertEquals(FolderLayout(order = SmbOrder.TAKEN),
+            Json.decodeFromString<FolderLayout>("""{"order":"TAKEN"}"""))
+        assertEquals(FolderLayout(grid = true),
+            Json.decodeFromString<FolderLayout>("""{"grid":true}"""))
+        assertEquals(FolderLayout(), Json.decodeFromString<FolderLayout>("{}"))
+    }
+
+    @Test fun photoPositionOverridesSurviveBackupsAndDoNotAffectSlideshow() {
+        val folder = PhotoRef("server", "Travel")
+        val pic = PhotoRef("server", "Travel/a.jpg")
+        val first = Json.decodeFromString<AppState>("{}")
+        assertTrue(first.remembersPhotoPosition(folder.key))
+        val off = first.copy(photos = PhotoSettings(rememberPhotoPosition = false))
+        assertSame(off, off.withPhotoPosition(pic, null))
+        val show = off.withPhotoPosition(pic, "slides")
+        assertNull(show.lastPhoto(folder.key))
+        assertEquals(pic, show.slidePositions["slides"])
+        val custom = show.copy(folderLayouts = mapOf(folder.key to FolderLayout(rememberPhotoPosition = true)))
+            .withPhotoPosition(pic, null)
+        val restored = Json.decodeFromString<AppState>(Json.encodeToString(AppState.serializer(), custom))
+        assertEquals(pic.path, restored.lastPhoto(folder.key))
+        assertFalse(restored.remembersPhotoPosition(PhotoRef("server", "Other").key))
+        assertNull(restored.defaultsFor(SettingsGroup.SMB).lastPhoto(folder.key))
+    }
+
     @Test fun photosAreNotMovieQueueItems() {
         for (ext in listOf("JPG","jpeg","png","bmp","WebP","heic","HEIF","avif","gif")) {
             val item = SmbItem("a.$ext", "dir/a.$ext", false)
@@ -33,12 +77,43 @@ class PhotoTest {
         }
     }
 
+    @Test fun frameAndShowUseIndependentOrders() {
+        val defaults = PhotoSettings()
+        val normal = PhotoLaunch.STANDARD
+        val frame = PhotoLaunch.FRAME
+        val auto = PhotoLaunch.AUTO_FRAME
+        assertFalse(normal.shuffled(defaults))
+        assertTrue(frame.shuffled(defaults))
+        assertTrue(auto.shuffled(defaults))
+        val legacy = Json.decodeFromString<PhotoSettings>("""{"shuffle":true}""")
+        assertTrue(legacy.shuffle && legacy.frameShuffle)
+        val orderedFrame = frame.withShuffle(legacy, false)
+        assertFalse(auto.shuffled(orderedFrame))
+        assertTrue(normal.shuffled(orderedFrame))
+        val bothSequential = normal.withShuffle(orderedFrame, false)
+        assertFalse(frame.shuffled(bothSequential))
+        assertEquals(defaults, auto.withShuffle(bothSequential, true))
+        assertEquals(defaults, AppState(photos = orderedFrame).defaultsFor(SettingsGroup.PHOTOS).photos)
+    }
+
+    @Test fun frameDoesNotMoveFolderOrRegularSlideshowPosition() {
+        val folder = PhotoRef("nas", "album")
+        val first = PhotoRef("nas", "album/a.jpg")
+        val second = PhotoRef("nas", "album/b.jpg")
+        val showKey = "folder:false:${folder.key}"
+        val frameKey = "${FRAME_POSITION_PREFIX}false:${folder.key}"
+        val state = AppState().withPhotoPosition(first, showKey).withPhotoPosition(second, frameKey)
+        assertEquals(first.path, state.lastPhoto(folder.key))
+        assertEquals(first, state.slidePositions[showKey])
+        assertEquals(second, state.slidePositions[frameKey])
+    }
+
     @Test fun oldAndNewBackups() {
         val old = Json.decodeFromString<SettingsSnapshot>("""{"version":1,"createdAt":1,"state":{"shares":[]}}""")
         assertEquals(PhotoSettings(), old.state.photos)
         val ref = PhotoRef("a","dir")
         val p = PhotoSettings(frame = ref, music = ref, autoFrame = true, pauseIcon = false,
-            corner = PhotoCorner.BOTTOM_LEFT, shuffle = true, scale = VideoViewMode.STRETCH)
+            corner = PhotoCorner.BOTTOM_LEFT, shuffle = true, frameShuffle = false, scale = VideoViewMode.STRETCH)
         val s = AppState(photos = p, shares = listOf(Share("a","a","example.test")),
             photoAlbums = listOf(PhotoAlbum("one","test",listOf(ref.copy(path = "dir/a.jpg")))))
         val bytes = SettingsBackup.encode(s,"example".toCharArray())

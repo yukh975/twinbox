@@ -12,6 +12,17 @@ import kotlinx.serialization.json.Json
 
 /** Каналы и EPG из M3U/XMLTV и шары SMB. Всё — простой JSON в filesDir. */
 @Serializable
+data class SeriesAudio(val directory: String, val label: String, val language: String, val ordinal: Int)
+
+@Serializable
+// Unset fields follow the corresponding global setting independently.
+data class FolderLayout(
+    val order: SmbOrder? = null,
+    val grid: Boolean? = null,
+    val rememberPhotoPosition: Boolean? = null,
+)
+
+@Serializable
 data class AppState(
     val photos: PhotoSettings = PhotoSettings(),
     val photoAlbums: List<PhotoAlbum> = emptyList(),
@@ -35,7 +46,27 @@ data class AppState(
     val autoPlayLast: Boolean = false,
     val showStreamInfo: Boolean = false,
     val preferredAudio: String = "",
+    val audioDelayMs: Int = 0,
+    val seriesAudio: SeriesAudio? = null,
     val smbOrder: SmbOrder = SmbOrder.NAME,
+    val cardSize: Int = 100,
+    val cardCaptions: Boolean = true,
+    val interfaceScale: Int = 100,
+    val speedPercent: Int = 100,
+    val subtitleDelayMs: Int = 0,
+    val seekStep: Int = 10,
+    val bigSeekMinutes: Int = 5,
+    val folderLayouts: Map<String, FolderLayout> = emptyMap(),
+    val slidePositions: Map<String, PhotoRef> = emptyMap(),
+    val hiddenChannels: Set<String> = emptySet(),
+    val hiddenGroups: Set<String> = emptySet(),
+    val continueCount: Int = 1,
+    val viewedAt: Map<String, Long> = emptyMap(),
+    val dismissedVideos: Set<String> = emptySet(),
+    val homeOrder: List<String> = emptyList(),
+    val shelfOrder: List<HomeSection> = emptyList(),
+    val showClock: Boolean = true,
+    val reduceMotion: Boolean = false,
     val hiddenSections: Set<HomeSection> = emptySet(),
     val reconnectAttempts: Int = 5,
     val playlistHours: Int = 6,
@@ -43,6 +74,7 @@ data class AppState(
     val guideOffsetMinutes: Int = 0,
     val startSection: HomeSection? = null,
     val confirmExit: Boolean = false,
+    val navigationSounds: Boolean = true,
     val osdSeconds: Int = 6,
     val subtitlePercent: Int = 100,
     val subtitleColor: SubtitleColor = SubtitleColor.AUTO,
@@ -78,22 +110,52 @@ val OSD_SECONDS = listOf(3, 5, 6, 10, 15, 30)
 val WATCHED_BEFORE_END = listOf(0, 10, 15, 30, 60, 120, 180, 300)
 fun AppState.watchedThreshold() = watchedBeforeEndSec.takeIf { it in WATCHED_BEFORE_END } ?: 60
 
+internal val defaultShelves = listOf(HomeSection.CONTINUE, HomeSection.FOLDERS, HomeSection.FAVORITES, HomeSection.RECENT)
+
+internal fun AppState.orderedShelves(): List<HomeSection> =
+    (shelfOrder.filter { it in defaultShelves } + defaultShelves).distinct()
+
+internal fun AppState.moveShelf(section: HomeSection, delta: Int): AppState {
+    val order = orderedShelves().toMutableList()
+    val index = order.indexOf(section)
+    if (index < 0 || index + delta !in order.indices) return this
+    order.add(index + delta, order.removeAt(index))
+    return copy(shelfOrder = order)
+}
+
+internal val defaultCards = listOf("tv", "guide", "files", "device", "frame", "dlna", "link", "settings", "about")
+internal fun <T> List<T>.orderedCards(order: List<String>, id: (T) -> String): List<T> =
+    if (order.isEmpty()) this else sortedBy { order.indexOf(id(it)).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }
+
+internal fun List<String>.moveCard(id: String, delta: Int): List<String> {
+    val items = defaultCards.orderedCards(this) { it }.toMutableList()
+    val from = items.indexOf(id)
+    if (from >= 0 && from + delta in items.indices) items.add(from + delta, items.removeAt(from))
+    return items
+}
+
 val START_SECTIONS = listOf(HomeSection.IPTV, HomeSection.GUIDE, HomeSection.SMB, HomeSection.DEVICE, HomeSection.DLNA, HomeSection.LINK)
 fun AppState.visibleStart() = startSection?.takeIf { it in START_SECTIONS && it !in hiddenSections }
 
-enum class StorageItem { GUIDE, LOGOS, SMB, CHANNEL_HISTORY, FILE_HISTORY }
+enum class StorageItem { GUIDE, LOGOS, SMB, THUMBNAILS, PREVIEW, CHANNEL_HISTORY, FILE_HISTORY }
 
 fun AppState.clearHistory(item: StorageItem): AppState = when (item) {
     StorageItem.CHANNEL_HISTORY -> copy(recentChannels = emptyList(), lastChannelKey = null)
-    StorageItem.FILE_HISTORY -> copy(resume = emptyMap(), watched = emptySet(), resumeCard = null)
+    StorageItem.FILE_HISTORY -> copy(viewedAt = emptyMap(), dismissedVideos = emptySet(), resume = emptyMap(), watched = emptySet(), resumeCard = null)
     else -> error("Expected history")
 }
 
 @Serializable
-enum class HomeSection { IPTV, GUIDE, SMB, DLNA, LINK, FOLDERS, FAVORITES, RECENT, CONTINUE, DEVICE }
+enum class HomeSection { IPTV, GUIDE, SMB, DLNA, LINK, FOLDERS, FAVORITES, RECENT, CONTINUE, DEVICE, FRAME }
 
 @Serializable
-enum class SmbOrder { NAME, DATE, SIZE }
+enum class SmbOrder { NAME, DATE, SIZE, TAKEN, DATE_ASC }
+
+internal fun PhotoOrder.folderOrder() = when (this) {
+    PhotoOrder.NAME -> SmbOrder.NAME
+    PhotoOrder.MODIFIED -> SmbOrder.DATE_ASC
+    PhotoOrder.TAKEN -> SmbOrder.TAKEN
+}
 
 @Serializable
 enum class VideoViewMode {
@@ -168,8 +230,9 @@ data class Share(
     val picks: List<LocalPick> = emptyList(),
 ) {
     val local get() = kind != ShareKind.SMB
+    val extraProtocol get() = !local && "://" in host
     val displayName get() = if (kind == ShareKind.GALLERY) appText(R.string.device_gallery) else name
-    val location get() = if (local) displayName else "smb://$host/$share"
+    val location get() = if (local) displayName else if (extraProtocol) host else "smb://$host/$share"
 }
 
 @Serializable
@@ -182,9 +245,12 @@ internal fun AppState.dropSources(ids: Set<String>): AppState {
         shares = shares.filterNot { it.id in ids },
         favorites = favorites.filter(::keep),
         favoriteFolderPaths = favoriteFolderPaths.filterKeys(::keep),
+        folderLayouts = folderLayouts.filterKeys(::keep),
         smbFolderPaths = smbFolderPaths - ids,
         lastShareId = lastShareId?.takeUnless { it in ids },
         lastPath = if (lastShareId in ids) "" else lastPath,
+        viewedAt = viewedAt.filterKeys(::keep),
+        dismissedVideos = dismissedVideos.filterTo(mutableSetOf(), ::keep),
         resume = resume.filterKeys(::keep),
         resumeCard = resumeCard?.takeIf { keep(it.key) },
         watched = watched.filterTo(mutableSetOf(), ::keep),

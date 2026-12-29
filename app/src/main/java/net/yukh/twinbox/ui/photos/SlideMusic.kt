@@ -9,6 +9,9 @@ import net.yukh.twinbox.net.SmbProxy
 
 @Composable
 internal fun SlideMusic(repo: AppRepo, state: AppState, proxy: SmbProxy, folder: PhotoRef, play: Boolean) {
+    var started by remember(folder) { mutableStateOf(false) }
+    LaunchedEffect(play, folder) { if (play) started = true }
+    if (!started) return
     val share = state.shares.firstOrNull { it.id == folder.shareId } ?: return
     val files by produceState(emptyList<net.yukh.twinbox.smb.SmbItem>(), folder) {
         value = tryPhoto { repo.media.list(share, folder.path) }?.filter { it.isAudio }.orEmpty()

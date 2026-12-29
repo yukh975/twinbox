@@ -21,6 +21,13 @@ internal class ResumePreviewCache(cacheDir: File, private val scope: CoroutineSc
 
     init { select(initial) }
 
+    suspend fun bytes() = lock.withLock { directory.listFiles()?.sumOf { it.length() } ?: 0L }
+
+    suspend fun clear() = lock.withLock {
+        directory.listFiles()?.forEach { check(it.delete() || !it.exists()) }
+        available.value = null
+    }
+
     @Synchronized
     fun select(card: ResumeCard?) {
         selected = card

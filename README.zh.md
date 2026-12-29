@@ -7,7 +7,7 @@
 适用于 Android TV 和安卓手机的轻量级 IPTV、SMB 和 DLNA 播放器。
 
 安卓应用、照片配对服务和云备份服务的源代码均采用 [Apache 2.0](LICENSE) 许可证。
-本仓库包含 Twinbox **26.12.27.141** 的源代码。
+本仓库包含 Twinbox **26.12.28.153** 的源代码。
 
 - IPTV：通过 M3U、Xtream 或服务提供商的 `get.php` 链接添加播放列表。
   支持频道分组、频道编号、台标和 XMLTV 节目单。
@@ -48,6 +48,20 @@
 
 如果已获邀参加内部测试，可长按“检查更新”，为本机选择提醒渠道。版本号旁的 INTERNAL 表示已启用内部提醒。切换渠道不会授予 Google Play 测试权限。
 
+## 文件夹、播放与主页
+
+在节目表中按名称搜索节目。如果频道支持回看，可选择已播出的节目并打开回看。在节目表中设置提醒。已设置提醒的节目以颜色和铃铛图标标记。点按提醒即可打开频道。成人分类可设置 PIN 码。
+
+添加网络文件夹时，请输入服务器地址和路径。WebDAV 请使用 https:// 地址。SFTP 请使用 sftp://，测试连接后向管理员核对服务器密钥指纹。FTP 和 HTTP 不会加密传输的数据。如需访问 USB 存储设备，请在本机媒体中选择设备上的文件夹。可以搜索子文件夹中的文件并测试 SMB 读取速度。
+
+在“视图”中切换列表和网格、筛选或排序文件。在电视上，从列表或一行的最后一项按右键可移到操作按钮。从文件夹按右键会先选中收藏星标。按下键可返回所选文件或文件夹。在“照片”中可以开始或继续播放幻灯片。在电视上使用 Google 相册时，请扫描二维码打开链接，在选择器中找到相册并选择照片。选择相框文件夹后即可从主页启动相框。相框默认随机播放，与普通幻灯片分别记住播放顺序和位置。幻灯片可加入视频，视频声音可选，播放期间背景音乐会暂停。
+
+在照片和幻灯片设置中，选择打开文件夹时从头开始或返回上次浏览的照片。也可以在“视图”中为单个文件夹设置。幻灯片进度单独保存。按拍摄日期排序时，应用会先读取照片的元数据，缺少拍摄日期时使用文件修改时间。可在照片上显示拍摄日期、时间以及文件中的地点名称或 GPS 坐标。
+
+可调整播放速度、音频和字幕延迟以及快进快退步长，也可以取消自动播放下一集。在剧集文件夹的“视图”中可以将所有剧集标记为已看。在主页设置中可调整分区顺序、卡片大小、标签和字号。电视上还可以隐藏时钟。输入视频时间后，在电视上按向下键选择跳转按钮。可在“设置 → 常规”中关闭电视导航音效。全屏观看时不会发出导航音。
+
+如果恢复了错误的设置，可以撤销恢复操作。报告问题时可导出诊断信息。云备份已迁移至 twinbox.yukh.net。之前的恢复码在有效期内仍可使用。
+
 ## 开发范围
 
 为了保持 Twinbox 轻量，应用功能范围保持固定。开发工作仅限于修复现有功能中的错误。
@@ -56,7 +70,7 @@
 
 ## 安装
 
-[**下载 APK · 26.12.27.141**](https://github.com/yukh975/twinbox/releases/download/v26.12.27.141/Twinbox-26.12.27.141.apk)
+[**下载 APK · 26.12.28.153**](https://github.com/yukh975/twinbox/releases/download/v26.12.28.153/Twinbox-26.12.28.153.apk)
 
 无需加入测试即可安装由 Google Play 签名的通用 APK。如需手动更新，请从 GitHub 下载新版本。 仅安装 APK 不会加入 Google Play 封闭测试。如需参与测试，请按以下步骤操作。
 
@@ -69,7 +83,7 @@ Twinbox 正在进行 [Google Play 封闭测试](https://twinbox.yukh.net/zh/#alp
 运行以下命令，使用 Google Play 配置构建本地调试版 APK。
 
 ```sh
-./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.27 -PappBuildNumber=141
+./gradlew :app:assembleDebug -PplayBuild=true -PappBuildDate=26.12.28 -PappBuildNumber=153
 ```
 
 如需构建 F-Droid 版本，请参阅[构建说明](docs/fdroid/build.md)。
@@ -78,7 +92,7 @@ Twinbox 正在进行 [Google Play 封闭测试](https://twinbox.yukh.net/zh/#alp
 
 请使用 Android SDK Build Tools 运行以下命令，核对签名证书的 SHA-256 指纹是否与下方一致。GitHub 上的 .sha256 文件用于校验 APK 文件本身。
 
-`apksigner verify --print-certs Twinbox-26.12.27.141.apk`
+`apksigner verify --print-certs Twinbox-26.12.28.153.apk`
 
 `aa2198c99f684577363c2c3698e954e7e098e22ff26fed19089c3ef56c1540bf`
 

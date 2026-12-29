@@ -4,6 +4,10 @@
     <string name="ph_settings">Фото и слайд-шоу</string>
     <string name="ph_list">Показывать списком</string>
     <string name="ph_grid">Сетка фотографий</string>
+    <string name="ph_read_dates">Чтение дат съёмки… %1$d из %2$d</string>
+    <string name="ph_position">При входе в папку с фото</string>
+    <string name="ph_remember">Запоминать позицию</string>
+    <string name="ph_from_start">Всегда с начала</string>
     <string name="ph_last">Последняя фотография</string>
     <string name="ph_show">Слайд-шоу</string>
     <string name="ph_stop">Остановить слайд-шоу</string>
@@ -55,9 +59,11 @@
     <string name="ph_volume">Громкость музыки</string>
     <string name="ph_timer">Таймер завершения слайд-шоу</string>
     <string name="ph_min">%1$d мин</string>
+    <string name="ph_home_frame">Фоторамка</string>
     <string name="ph_frame">Цифровая фоторамка</string>
     <string name="ph_auto">Запускать слайд-шоу при открытии Twinbox</string>
     <string name="ph_auto_hint">Имеет приоритет перед запуском канала и стартовым разделом.</string>
+    <string name="ph_frame_shuffle">Случайный порядок в фоторамке</string>
     <string name="ph_clock">Показывать часы</string>
     <string name="section_reset">Сбросить настройки</string>
     <string name="section_confirm">Сбросить настройки раздела «%1$s»?</string>

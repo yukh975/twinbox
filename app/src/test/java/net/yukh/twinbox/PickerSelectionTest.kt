@@ -23,6 +23,13 @@ class PickerSelectionTest {
     private fun select(photos: PhotoOrder = PhotoOrder.NAME, videos: SmbOrder = SmbOrder.NAME) =
         PickerSelection(mixed, "cloud", photos, videos)
 
+    @Test fun mixedSlidesUsePhotoOrderAndOnlyReadyClips() {
+        val dated = select(PhotoOrder.TAKEN).slides
+        assertEquals(listOf("4", "0", "1", "3", "5"), dated.map { it.ref.path })
+        assertEquals(listOf("a.jpg", "b.jpg", "c.jpg", "clip10.mp4", "clip2.mp4"),
+            select().slides.map { it.item.name })
+    }
+
     @Test fun originalDimensionsAndDate() {
         val row = Json.parseToJsonElement("""{"type":"PHOTO","createTime":"2025-04-01T12:30:00Z",
             "mediaFile":{"filename":"original.jpg","baseUrl":"https://lh3.googleusercontent.com/example",

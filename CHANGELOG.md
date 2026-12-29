@@ -4,6 +4,22 @@
 
 [README](README.md)
 
+## 26.12.28.153 — Photo frame on Home, TV guide reminders and navigation sounds
+
+- Choose a photo frame folder to show the Photo frame tile on Home. Start its slideshow with one tap or a press of OK, even with automatic playback off. Move or hide the tile in Home settings.
+- The photo frame and regular slideshows now remember their order and position separately, even in the same folder. The frame shuffles photos by default. Regular slideshows start in sequence unless you chose a different order. Cloud backups now use twinbox.yukh.net. Existing codes remain valid until they expire.
+- Jump to a time in a video, search inside subfolders and measure SMB read speed. Include clips in slideshows with optional sound. Background music pauses during clips. Set reminders in the TV guide and protect adult IPTV categories with a PIN.
+- The TV guide highlights programmes with reminders and a bell icon. Open the channel from the reminder, which stays available until you dismiss it or the programme ends. On TV, press Down after entering a time to hide the keyboard and focus Go. Navigation sounds play in menus and file lists only, never during playback or slideshows. PIN setup and unlocking adult categories are faster.
+- In General settings, you can turn off TV navigation sounds. The volume is lower than in the first test, and clicks play at their original rate. Fast scrolling skips late clicks without slowing down focus movement.
+
+## 26.12.28.146 — Photo folders, new media sources and a customizable home screen
+
+- Customize home cards and text size. Adjust playback speed, audio and subtitle timing and seek steps. Cancel autoplay during the next episode countdown. Browse folders with previews and filters, including USB and WebDAV, FTP and SFTP sources. Finished series folders are marked as watched. Resume slideshows, search the TV guide and watch catch-up TV where supported. Choose how many videos to resume, export diagnostics and roll back settings after a restore.
+- Home card size and descriptions now also apply to favorite folders, favorite channels and recently watched channels. Reorder these rows and Continue watching independently of the main menu. On TV, vertical navigation follows your order and skips hidden or empty rows. You can now hide the clock in Home screen sections. In SMB, View and Photos are spaced apart. Folders default to list view and remember your selection.
+- What’s new and Version history now include builds 142–144 offline. In SMB, View controls the grid, filters and sorting. Photos opens photo actions and slideshows. Folders with photos inherit the global grid and sorting settings separately. Sort by date taken using EXIF, with file modification time as a fallback. On TV, press Right from a list item or the last tile in a row to reach View, then Down to return. Google Photos now explains how to search by album name and select multiple items.
+- Choose whether photo folders reopen at the last photo or always start at the top. Set the default in Photos and slideshow and override it for individual folders in View. Slideshow progress is saved separately. On TV, press Right from a folder to reach the favorite star, then View and Photos. Press Down to return to that folder. Improved video previews in the SMB grid, including for dark opening scenes.
+- Photo folders now respect Always start at the top when opened from Home or Favorites and when returning from a photo. When sorting by date taken, the list and grid show progress while reading dates, then open in capture order. Smaller captions near the bottom show the date and time without a background. If location is enabled, captions show the place name or GPS coordinates stored in the photo.
+
 ## 26.12.27.141 — Google Photos, update alerts and version history
 
 - On TV, browse your Google Photos selection in a grid, sort photos, start a slideshow or play videos in sequence. Twinbox checks access after wake-up and avoids reopening the keyboard. On phones, sorting uses capture dates when available. Older videos start without loading subtitle fonts.

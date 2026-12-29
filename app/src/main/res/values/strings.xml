@@ -48,7 +48,7 @@
     <string name="cloud_backup_code_or_file">Cloud backup code or file</string>
     <string name="cloud_backup_deleted">Cloud backup deleted.</string>
     <string name="cloud_storage_is_full_save_the">Cloud storage is full. Save the backup to a file.</string>
-    <string name="cloud_yukh_net_stores_the_encrypted">cloud.yukh.net stores the encrypted backup for 14 days. Anyone with the code can restore or delete it.</string>
+    <string name="backup_storage_hint">Twinbox stores your encrypted backup on %1$s for 14 days. Anyone with the code can restore or delete it.</string>
     <string name="connect">connect</string>
     <string name="connected_no_shared_folders_found">Connected. No shared folders found.</string>
     <string name="connecting_to_1_s">Connecting to %1$s…</string>
@@ -142,7 +142,7 @@
     <string name="name_optional">Name (optional)</string>
     <string name="navigate">navigate</string>
     <string name="network">Network</string>
-    <string name="new_smb_server">New SMB server</string>
+    <string name="new_smb_server">New network server</string>
     <string name="next">Next</string>
     <string name="no_app_is_available_to_save">No app is available to save files on this device.</string>
     <string name="no_channels">No channels</string>
@@ -238,9 +238,9 @@
     <string name="shares">" · Shares: "</string>
     <string name="shares_found">Connected. Network folders found: %1$d</string>
     <string name="showing_saved_guide_1_s">Showing saved guide · %1$s</string>
-    <string name="smb_1_s_2_s">smb://%1$s · %2$s</string>
+    <string name="smb_1_s_2_s">%1$s · %2$s</string>
     <string name="smb_file_buffer">File playback buffer</string>
-    <string name="smb_server_address_username_and_password">SMB: server address, username, and password</string>
+    <string name="smb_server_address_username_and_password">SMB · WebDAV · FTP · SFTP</string>
     <string name="smb_shares">Network and files</string>
     <string name="stop">Stop</string>
     <string name="stopped_at_1_s_2_s">Stopped at %1$s · %2$s</string>

@@ -18,3 +18,13 @@
 
 # LibVLC JNI resolves Java classes, callbacks and fields by name.
 -keep class org.videolan.libvlc.** { *; }
+
+# SFTP algorithms and FTP directory parsers are loaded by name.
+-keep class com.jcraft.jsch.** { *; }
+-keep class org.apache.commons.net.ftp.parser.** { *; }
+-dontwarn com.jcraft.jsch.**
+-dontwarn com.jcraft.jzlib.**
+-dontwarn org.newsclub.net.unix.**
+-dontwarn org.apache.logging.log4j.**
+-dontwarn org.apache.commons.logging.**
+-dontwarn org.bouncycastle.pqc.**

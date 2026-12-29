@@ -30,7 +30,8 @@ data class PhotoFile(val share: Share, val item: SmbItem, val original: PhotoMet
 }
 
 data class PhotoFrame(val file: PhotoFile, val image: Bitmap, val width: Int, val height: Int,
-                      val taken: String?, val camera: String?)
+                      val taken: String?, val camera: String?, val coordinates: String? = null,
+                      val place: String? = null)
 
 internal suspend fun <T> tryPhoto(block: suspend () -> T): T? = try {
     block()
@@ -42,6 +43,8 @@ internal suspend fun <T> tryPhoto(block: suspend () -> T): T? = try {
     null
 }
 
+internal const val CACHE_LIFETIME_MS = 30L * 86_400_000L
+
 class PhotoStore(
     cache: File,
     private val listing: suspend (Share, String) -> List<SmbItem> = SmbClient::list,
@@ -51,20 +54,40 @@ class PhotoStore(
     private val workers = Semaphore(2)
     @Volatile private var generation = 0
 
+    private data class Stamp(val ref: PhotoRef, val modified: Long, val size: Long)
+    private val captures = object : LinkedHashMap<Stamp, Long>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Stamp, Long>?) = size > 1024
+    }
+
+    private var diskBytes: Long? = null
+    val bytes get() = synchronized(this) {
+        directory.listFiles()?.sumOf { it.length() } ?: 0L
+    }
+
     @Synchronized fun clear() {
+        synchronized(captures) { captures.clear() }
+        diskBytes = 0L
         generation++
         directory.deleteRecursively()
     }
 
-    @Synchronized fun trim(mb: Int) {
-        val files = directory.listFiles() ?: return
-        var excess = files.sumOf { it.length() } - mb * 1024L * 1024L
-        if (excess <= 0) return
-        for (file in files.sortedBy { it.lastModified() }) {
-            val size = file.length()
-            if (file.delete()) excess -= size
-            if (excess <= 0) break
+    @Synchronized fun trim(mb: Int, now: Long = System.currentTimeMillis()) {
+        if (mb == 0) generation++
+        val files = directory.listFiles().orEmpty()
+        val limit = mb.coerceIn(0, 256) * 1024L * 1024L
+        val live = files.filterNot { file ->
+            (limit == 0L || file.name.endsWith(".tmp") ||
+                file.lastModified() < now - CACHE_LIFETIME_MS) && file.delete()
         }
+        var used = live.sumOf { it.length() }
+        if (used > limit) {
+            for (file in live.sortedBy { it.lastModified() }) {
+                val size = file.length()
+                if (file.delete()) used -= size
+                if (used <= limit) break
+            }
+        }
+        diskBytes = used
     }
 
     @Synchronized private fun writeThumbnail(file: File, image: Bitmap, mb: Int, ticket: Int) {
@@ -72,11 +95,15 @@ class PhotoStore(
         directory.mkdirs()
         val tmp = File(directory, file.name + ".tmp")
         try {
-            if (tmp.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 83, it) }) tmp.renameTo(file)
+            val old = file.length()
+            if (tmp.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 83, it) } && tmp.renameTo(file)) {
+                diskBytes = diskBytes?.let { (it - old + file.length()).coerceAtLeast(0L) }
+            }
         } finally {
             tmp.delete()
         }
-        trim(mb)
+        // Avoid walking the whole directory after every thumbnail.
+        if ((diskBytes ?: Long.MAX_VALUE) > mb * 1024L * 1024L) trim(mb)
     }
 
     suspend fun thumbnail(file: PhotoFile, mb: Int): Bitmap? = withContext(Dispatchers.IO) {
@@ -86,7 +113,8 @@ class PhotoStore(
         val target = File(directory, java.math.BigInteger(1, hash).toString(16) + ".jpg")
         if (mb > 0 && target.exists()) {
             tryPhoto { BitmapFactory.decodeFile(target.path) }?.let {
-                target.setLastModified(System.currentTimeMillis())
+                val now = System.currentTimeMillis()
+                if (now - target.lastModified() >= 86_400_000L) target.setLastModified(now)
                 return@withContext it
             }
         }
@@ -108,11 +136,50 @@ class PhotoStore(
         ExifInterface(header.inputStream(0, count))
     }.getOrNull()
 
-    private fun taken(meta: ExifInterface?) = meta?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
-        ?: meta?.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
-        ?: meta?.getAttribute(ExifInterface.TAG_DATETIME)
+    private fun taken(meta: ExifInterface?) = meta?.let {
+        sequenceOf(ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
+            ExifInterface.TAG_DATETIME).mapNotNull(it::getAttribute).firstOrNull { raw -> photoStamp(raw) != null }
+    }
 
-    suspend fun collect(state: AppState, folder: PhotoRef?, album: List<PhotoRef>?, recursive: Boolean) =
+    // Only inspect headers on explicit capture-date sorting. Gallery picks already
+    // supply their date, so sorting never downloads an entire cloud selection.
+    private suspend fun captureTime(file: PhotoFile): Long {
+        currentCoroutineContext().ensureActive()
+        val fallback = file.item.mtime.takeIf { it > 0 } ?: Long.MAX_VALUE
+        if (file.share.kind == ShareKind.GALLERY) {
+            return photoStamp(file.original?.taken)?.millis() ?: fallback
+        }
+        val key = Stamp(file.ref, file.item.mtime, file.item.size)
+        synchronized(captures) { captures[key]?.let { return it } }
+        val ticket = generation
+        val time = workers.withPermit {
+            tryPhoto {
+                val meta = stream(file).use { exif(it) }
+                photoStamp(taken(meta))?.millis() ?: fallback
+            }
+        } ?: return fallback
+        if (key.modified > 0) synchronized(captures) {
+            if (ticket == generation) captures[key] = time
+        }
+        return time
+    }
+
+    internal suspend fun captureTimes(
+        share: Share, items: List<SmbItem>, progress: (Int) -> Unit = {},
+    ) = withContext(Dispatchers.IO) {
+        val dates = if (share.kind == ShareKind.GALLERY) share.picks.associate { it.name to it.takenMs } else emptyMap()
+        val times = mutableMapOf<String, Long>()
+        for (item in items) {
+            if (!item.isPhoto) continue
+            ensureActive()
+            val time = dates[item.name]?.takeIf { it > 0 }
+            times[item.path] = time ?: captureTime(PhotoFile(share, item))
+            progress(times.size)
+        }
+        times
+    }
+
+    suspend fun collect(state: AppState, folder: PhotoRef?, album: List<PhotoRef>?, recursive: Boolean, videos: Boolean = false) =
         withContext(Dispatchers.IO) {
             val files = mutableListOf<PhotoFile>()
             val shares = state.shares.associateBy { it.id }
@@ -144,23 +211,22 @@ class PhotoStore(
                         if (!seen.add(path)) continue
                         val entries = tryPhoto { listing(share, path) } ?: continue
                         for (item in entries) {
-                            if (item.isPhoto) files.add(photo(share, item))
+                            if (item.isPhoto || (videos && item.isVideo)) files.add(photo(share, item))
                             if (recursive && item.isDir && item.path.length < 4096) pending.add(item.path)
                         }
                     }
                 }
             }
-            val name = compareBy<PhotoFile> { it.item.name.lowercase() }.thenBy { it.ref.key }
-            when (state.photos.order) {
-                PhotoOrder.NAME -> files.sortedWith(name)
-                PhotoOrder.MODIFIED -> files.sortedWith(compareBy<PhotoFile> { it.item.mtime }.then(name))
-                PhotoOrder.TAKEN -> {
-                    val dates = files.associateWith { file ->
-                        ensureActive()
-                        val date = file.original?.taken ?: tryPhoto { stream(file).use { taken(exif(it)) } }
-                        date?.replace('-', ':') // Compare ISO and EXIF dates in the same format.
-                    }
-                    files.sortedWith(compareBy<PhotoFile> { dates[it] ?: "\uffff" }.then(name))
+            val name = compareBy<PhotoFile> { SmbClient.naturalKey(it.item.name) }.thenBy { it.ref.key }
+            val override = if (album == null && folder != null) state.folderLayouts[folder.key]?.order else null
+            when (override ?: state.photos.order.folderOrder()) {
+                SmbOrder.NAME -> files.sortedWith(name)
+                SmbOrder.DATE_ASC -> files.sortedWith(compareBy<PhotoFile> { it.item.mtime }.then(name))
+                SmbOrder.DATE -> files.sortedWith(compareByDescending<PhotoFile> { it.item.mtime }.then(name))
+                SmbOrder.SIZE -> files.sortedWith(compareByDescending<PhotoFile> { it.item.size }.then(name))
+                SmbOrder.TAKEN -> {
+                    val dates = files.associateWith { if (it.item.isVideo) it.item.mtime.takeIf { ms -> ms > 0 } ?: Long.MAX_VALUE else captureTime(it) }
+                    files.sortedWith(compareBy<PhotoFile> { dates.getValue(it) }.then(name))
                 }
             }
         }
@@ -235,7 +301,8 @@ class PhotoStore(
                     dimensions?.width ?: (if (swap) h else w),
                     dimensions?.height ?: (if (swap) w else h),
                     original?.taken ?: taken(meta),
-                    original?.camera ?: meta?.getAttribute(ExifInterface.TAG_MODEL))
+                    original?.camera ?: meta?.getAttribute(ExifInterface.TAG_MODEL),
+                    meta?.gpsLabel(), meta?.placeName())
             }
         }
     }

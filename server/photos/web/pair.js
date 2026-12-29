@@ -3,17 +3,17 @@ const scope = 'https://www.googleapis.com/auth/photospicker.mediaitems.readonly'
 const sessions = 'https://photospicker.googleapis.com/v1/sessions'
 const strings = {
   en: ['Choose photos for your TV', 'Only connect to your own TV. Confirm that the code on its screen matches this one.',
-    'Choose your Google account, select photos or videos and confirm in Google Photos. Your TV gets temporary access to the selection. Close Google Photos on the TV to disconnect.',
+    'Choose your Google account. In Google Photos, search by album name, select one or more photos or videos and tap Done. Your TV gets temporary access to the selection. Close Google Photos on the TV to disconnect.',
     'Codes match · Sign in with Google', 'Scan a new QR code in Twinbox on your TV.', 'Connecting…',
     'Open this link in your browser, allow pop-ups and try again.', 'Google Photos did not grant access. Check your test account and try again.',
     'Google Photos is temporarily unavailable. Please try again.', 'Select photos and videos on your phone.'],
   ru: ['Выбор фото для телевизора', 'Подключайте только свой телевизор. Сверьте этот код с кодом на экране ТВ.',
-    'Выберите свой аккаунт Google, отметьте фото или видео и подтвердите выбор в Google Фото. Телевизор получит временный доступ к выбранным файлам. Чтобы отключиться, выйдите из Google Фото на ТВ.',
+    'Выберите свой аккаунт Google. В Google Фото найдите альбом по названию, отметьте один или несколько файлов и нажмите «Готово». Телевизор получит временный доступ к выбранным файлам. Чтобы отключиться, выйдите из Google Фото на ТВ.',
     'Код совпадает · Войти через Google', 'Отсканируйте новый QR-код в Twinbox на телевизоре.', 'Подключение…',
     'Откройте ссылку в браузере, разрешите всплывающие окна и повторите попытку.', 'Google Фото не предоставил доступ. Проверьте аккаунт тестировщика и повторите попытку.',
     'Google Фото временно недоступен. Попробуйте ещё раз.', 'Выберите фотографии и видео на телефоне.'],
   zh: ['为电视选择照片', '仅连接自己的电视。请确认电视屏幕上显示的代码与此处一致。',
-    '选择您的 Google 账号，在 Google 相册中选择照片或视频并确认。电视将临时获得所选文件的访问权限。在电视上退出 Google 相册即可断开连接。',
+    '选择您的 Google 账号。在 Google 相册中搜索相册名称，勾选一项或多项照片和视频，然后点按“完成”。电视将临时获得所选文件的访问权限。在电视上退出 Google 相册即可断开连接。',
     '代码一致 · 使用 Google 登录', '请在电视上的 Twinbox 中扫描新的二维码。', '正在连接…',
     '请在浏览器中打开链接，允许弹出窗口，然后重试。', 'Google 相册未授权。请检查测试账号后重试。', 'Google 相册暂时不可用，请重试。', '请在手机上选择照片和视频。']
 }

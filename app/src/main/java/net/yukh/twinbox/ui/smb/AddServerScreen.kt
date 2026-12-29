@@ -87,6 +87,7 @@ fun AddServerScreen(
                 .verticalScroll(rememberScrollState())
                 .weight(1f),
         ) {
+            Text(appText(R.string.remote_hint), fontSize = 14.sp, color = TextMain)
             TvTextField(
                 value = host,
                 onValueChange = { host = it },
@@ -108,7 +109,7 @@ fun AddServerScreen(
                 maxItemsInEachRow = if (tv) 2 else 1,
             ) {
                 TvTextField(
-                    domain, { domain = it }, appText(R.string.domain), placeholder = "WORKGROUP",
+                    domain, { domain = it }, appText(if (host.startsWith("sftp:", true)) R.string.pin_host else R.string.domain), placeholder = if (host.startsWith("sftp:", true)) "SHA256:…" else "WORKGROUP",
                     focusRequester = domainFocus,
                     actionFocus = userFocus,
                     downFocus = if (tv) passwordFocus else userFocus,
@@ -148,6 +149,14 @@ fun AddServerScreen(
                         message = appText(R.string.enter_the_server_address)
                     } else {
                         val clean = host.trim().removePrefix("smb://").trim('/')
+                        if ("://" in clean && runCatching {
+                            net.yukh.twinbox.net.RemoteFolder(net.yukh.twinbox.data.Share("", "", clean, user = user, password = pass))
+                            if (clean.startsWith("sftp:", true)) require(user.isNotBlank() && domain.trim().startsWith("SHA256:"))
+                        }.isFailure) {
+                            ok = false
+                            message = appText(R.string.remote_invalid)
+                            return@PillButton
+                        }
                         val saved = if (existing == null) {
                             repo.addServer(clean, domain, user, pass, name)
                         } else {
